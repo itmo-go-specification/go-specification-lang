@@ -251,6 +251,16 @@ func relOpToBinary(s string) specir.BinaryOp {
 		return specir.OpXor
 	case "==>":
 		return specir.OpImplies
+	case "&":
+		return specir.OpBitAnd
+	case "|":
+		return specir.OpBitOr
+	case "^":
+		return specir.OpBitXor
+	case "<<":
+		return specir.OpShl
+	case ">>":
+		return specir.OpShr
 	default:
 		log.Warnf("relOpToBinary: unknown operator %q, defaulting to OpEq", s)
 		return specir.OpEq
@@ -281,6 +291,21 @@ func (b *ACSLBuilder) VisitDisjunction_pred(ctx *acsl.Disjunction_predContext) i
 	return &specir.ExprBinary{
 		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
 		Op:       specir.OpOr,
+		Left:     b.predToExpr(ps[0]),
+		Right:    b.predToExpr(ps[1]),
+	}
+}
+
+// pred ^^ pred
+func (b *ACSLBuilder) VisitExclusive_or_pred(ctx *acsl.Exclusive_or_predContext) interface{} {
+	log.Debug("VisitExclusive_or_pred text:", ctx.GetText())
+	ps := ctx.AllPred()
+	if len(ps) < 2 {
+		return b.predToExpr(ctx.Pred(0))
+	}
+	return &specir.ExprBinary{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Op:       specir.OpXor,
 		Left:     b.predToExpr(ps[0]),
 		Right:    b.predToExpr(ps[1]),
 	}
@@ -350,6 +375,27 @@ func (b *ACSLBuilder) VisitTernary_condition_pred(ctx *acsl.Ternary_condition_pr
 	}
 }
 
+// pred: term ? p1 : p2
+func (b *ACSLBuilder) VisitTernary_condition_term_pred(ctx *acsl.Ternary_condition_term_predContext) interface{} {
+	log.Debug("VisitTernary_condition_term_pred text:", ctx.GetText())
+	ps := ctx.AllPred()
+	if len(ps) != 2 {
+		return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Name: ctx.GetText()}
+	}
+	return &specir.ExprConditional{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Cond:     b.termToExpr(ctx.Term()),
+		Then:     b.predToExpr(ps[0]),
+		Else:     b.predToExpr(ps[1]),
+	}
+}
+
+// a boolean term used as a predicate
+func (b *ACSLBuilder) VisitTerm_pred(ctx *acsl.Term_predContext) interface{} {
+	log.Debug("VisitTerm_pred text:", ctx.GetText())
+	return b.termToExpr(ctx.Term())
+}
+
 // \old(pred)
 func (b *ACSLBuilder) VisitOld_pred(ctx *acsl.Old_predContext) interface{} {
 	log.Debug("VisitOld_pred text:", ctx.GetText())
@@ -376,6 +422,48 @@ func (b *ACSLBuilder) VisitInternal_term(ctx *acsl.Internal_termContext) interfa
 	log.Debug("VisitInternal_term text:", ctx.GetText())
 	// "id" / literal / ...
 	return b.VisitChildren(ctx)
+}
+
+func (b *ACSLBuilder) VisitVariable_term(ctx *acsl.Variable_termContext) interface{} {
+	log.Debug("VisitVariable_term text:", ctx.GetText())
+	return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Name: ctx.GetText()}
+}
+
+func (b *ACSLBuilder) VisitParentheses_term(ctx *acsl.Parentheses_termContext) interface{} {
+	log.Debug("VisitParentheses_term text:", ctx.GetText())
+	return b.termToExpr(ctx.Term())
+}
+
+// a[i]
+func (b *ACSLBuilder) VisitArray_access_term(ctx *acsl.Array_access_termContext) interface{} {
+	log.Debug("VisitArray_access_term text:", ctx.GetText())
+	return &specir.ExprIndex{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Base:     b.termToExpr(ctx.Term(0)),
+		Index:    b.termToExpr(ctx.Term(1)),
+	}
+}
+
+// term: t ? t1 : t2
+func (b *ACSLBuilder) VisitTernary_cond_term(ctx *acsl.Ternary_cond_termContext) interface{} {
+	log.Debug("VisitTernary_cond_term text:", ctx.GetText())
+	return &specir.ExprConditional{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Cond:     b.termToExpr(ctx.Term(0)),
+		Then:     b.termToExpr(ctx.Term(1)),
+		Else:     b.termToExpr(ctx.Term(2)),
+	}
+}
+
+// term: (pred) ? t1 : t2
+func (b *ACSLBuilder) VisitPred_cond_term(ctx *acsl.Pred_cond_termContext) interface{} {
+	log.Debug("VisitPred_cond_term text:", ctx.GetText())
+	return &specir.ExprConditional{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Cond:     b.predToExpr(ctx.Pred()),
+		Then:     b.termToExpr(ctx.Term(0)),
+		Else:     b.termToExpr(ctx.Term(1)),
+	}
 }
 
 func polyIDName(poly acsl.IPoly_idContext) (string, bool) {

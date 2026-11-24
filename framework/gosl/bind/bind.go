@@ -43,9 +43,7 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		}
 
 		if funcDecl, ok := nodes[nearestNode].(*ast.FuncDecl); ok {
-			node_info := data.NewAdditionalInfo()
-			node_info.FuncContract = specSection
-			astData.NodeInfo[funcDecl] = node_info
+			astData.GetNodeInfo(funcDecl).FuncContract = specSection
 		} else {
 			return nil, fmt.Errorf("matched node for spec at %s:%d is not a function", specSection.StartPos.File, specSection.StartPos.Line)
 		}
@@ -62,11 +60,15 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 			return nil, fmt.Errorf("not matched node for spec at %s:%d", specSection.StartPos.File, specSection.StartPos.Line)
 		}
 
-		if forStmt, ok := nodes[nearestNode].(*ast.ForStmt); ok {
-			node_info := data.NewAdditionalInfo()
-			node_info.LoopSpec = specSection
-			astData.NodeInfo[forStmt] = node_info
-		} else {
+		node := nodes[nearestNode]
+		// a loop annotation may precede a labeled loop: `/*@ ... */ L: for ...`
+		if labeled, ok := node.(*ast.LabeledStmt); ok {
+			node = labeled.Stmt
+		}
+		switch loop := node.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			astData.GetNodeInfo(loop).LoopSpec = specSection
+		default:
 			return nil, fmt.Errorf("matched node for spec at %s:%d is not a loop", specSection.StartPos.File, specSection.StartPos.Line)
 		}
 	}

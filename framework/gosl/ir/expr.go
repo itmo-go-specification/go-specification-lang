@@ -80,7 +80,12 @@ const (
 	OpOr      // || 12
 	OpXor     // ^^ 13
 	OpImplies // ==> 14
-	// TODO: bitwise operation for go ???
+
+	OpBitAnd // & 15
+	OpBitOr  // | 16
+	OpBitXor // ^ 17
+	OpShl    // << 18
+	OpShr    // >> 19
 )
 
 type ExprBinary struct {
@@ -91,6 +96,16 @@ type ExprBinary struct {
 }
 
 func (*ExprBinary) exprNode() {}
+
+// ExprIndex - array/slice element access: a[i].
+// term ::= term [ term ]
+type ExprIndex struct {
+	BaseExpr
+	Base  Expr
+	Index Expr
+}
+
+func (*ExprIndex) exprNode() {}
 
 // ExprCall - Ex: call (Count(a, n, v)).
 // term ::= ident ( term (, term)* )   (* function application *)

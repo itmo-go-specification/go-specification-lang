@@ -42,6 +42,15 @@ type ExprVar struct {
 
 func (*ExprVar) exprNode() {}
 
+// ExprSelector represents field selection (value.Field).
+type ExprSelector struct {
+	BaseExpr
+	Expr  Expr
+	Field string
+}
+
+func (*ExprSelector) exprNode() {}
+
 // UnaryOp - unary-op ::= + | - | !
 type UnaryOp int
 

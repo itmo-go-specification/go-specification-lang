@@ -611,6 +611,14 @@ func (b *ACSLBuilder) VisitResult_n_term(ctx *acsl.Result_n_termContext) interfa
 	return &specir.ExprResult{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Index: idx}
 }
 
+func (b *ACSLBuilder) VisitStructure_field_access_term(ctx *acsl.Structure_field_access_termContext) interface{} {
+	return &specir.ExprSelector{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Expr:     b.termToExpr(ctx.Term()),
+		Field:    ctx.Id().GetText(),
+	}
+}
+
 func (b *ACSLBuilder) VisitParentheses_pred(ctx *acsl.Parentheses_predContext) interface{} {
 	log.Debug("VisitParentheses_pred text:", ctx.GetText())
 	return b.predToExpr(ctx.Pred())

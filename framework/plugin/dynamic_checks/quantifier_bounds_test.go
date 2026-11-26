@@ -14,7 +14,7 @@ func TestExtractBoundsRejectsMissingLowerBound(t *testing.T) {
 		Left:  &specir.ExprVar{Name: "i"},
 		Right: &specir.ExprLiteral{Kind: specir.LitInteger, Int: 10},
 	}
-	lo, hi := extractBounds(guard, "i")
+	lo, hi, _ := extractBounds(guard, "i")
 	if lo != nil || hi != nil {
 		t.Fatalf("expected missing range, got lo=%#v hi=%#v", lo, hi)
 	}

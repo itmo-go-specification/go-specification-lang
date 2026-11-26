@@ -10,56 +10,104 @@ import (
 
 func applyLoopPass(astData *data.ASTData) bool {
 	modified := false
+	// One converter for the whole file keeps generated variant names unique
+	// when sibling loops place their snapshots in the same block.
+	conv := newContractConverter()
 
 	ast.Inspect(astData.File, func(n ast.Node) bool {
+		var changed bool
 		switch node := n.(type) {
-		case *ast.ForStmt:
-			info := astData.TryGetNodeInfo(node)
-			if info != nil && info.LoopSpec != nil {
-				if applyLoopSpecToFor(node, info.LoopSpec) {
-					modified = true
-				}
-			}
-		case *ast.RangeStmt:
-			info := astData.TryGetNodeInfo(node)
-			if info != nil && info.LoopSpec != nil {
-				if applyLoopSpecToRange(node, info.LoopSpec) {
-					modified = true
-				}
-			}
+		case *ast.BlockStmt:
+			node.List, changed = instrumentLoops(node.List, astData, conv)
+		case *ast.CaseClause:
+			node.Body, changed = instrumentLoops(node.Body, astData, conv)
+		case *ast.CommClause:
+			node.Body, changed = instrumentLoops(node.Body, astData, conv)
 		}
+		modified = modified || changed
 		return true
 	})
 
 	return modified
 }
 
-func applyLoopSpecToFor(forStmt *ast.ForStmt, spec *specir.LoopSpec) bool {
-	if forStmt.Body == nil {
-		return false
+// instrumentLoops adds loop checks to every annotated loop in stmts. Checks
+// that must run before the first iteration are placed in front of the loop
+// statement, so they also run when the loop body never executes.
+func instrumentLoops(stmts []ast.Stmt, astData *data.ASTData, conv *contractConverter) ([]ast.Stmt, bool) {
+	modified := false
+	newList := make([]ast.Stmt, 0, len(stmts))
+	for _, stmt := range stmts {
+		loop := stmt
+		if labeled, ok := stmt.(*ast.LabeledStmt); ok {
+			loop = labeled.Stmt
+		}
+
+		var body *ast.BlockStmt
+		switch l := loop.(type) {
+		case *ast.ForStmt:
+			body = l.Body
+		case *ast.RangeStmt:
+			body = l.Body
+		}
+		info := astData.TryGetNodeInfo(loop)
+		if body == nil || info == nil || info.LoopSpec == nil {
+			newList = append(newList, stmt)
+			continue
+		}
+
+		checks := generateLoopChecks(info.LoopSpec, conv)
+		bodyList, bodyModified := insertLoopChecks(body, checks)
+		if len(checks.beginStmts) > 0 {
+			if specUsesNames(info.LoopSpec, loopDeclaredNames(loop)) {
+				// The spec refers to variables declared by the loop header,
+				// which are only in scope inside the loop.
+				bodyList = append(append([]ast.Stmt{}, checks.beginStmts...), bodyList...)
+			} else {
+				newList = append(newList, checks.beginStmts...)
+			}
+			bodyModified = true
+		}
+		body.List = bodyList
+		modified = modified || bodyModified
+		newList = append(newList, stmt)
 	}
-
-	conv := newContractConverter()
-	checks := generateLoopChecks(spec, conv)
-
-	newBody, modified := insertLoopChecks(forStmt.Body, checks)
-	forStmt.Body = &ast.BlockStmt{List: newBody}
-
-	return modified
+	return newList, modified
 }
 
-func applyLoopSpecToRange(rangeStmt *ast.RangeStmt, spec *specir.LoopSpec) bool {
-	if rangeStmt.Body == nil {
+// loopDeclaredNames returns the variables declared by a for or range header.
+func loopDeclaredNames(loop ast.Stmt) map[string]bool {
+	names := make(map[string]bool)
+	addIdents := func(exprs ...ast.Expr) {
+		for _, expr := range exprs {
+			if ident, ok := expr.(*ast.Ident); ok && ident.Name != "_" {
+				names[ident.Name] = true
+			}
+		}
+	}
+	switch l := loop.(type) {
+	case *ast.ForStmt:
+		if init, ok := l.Init.(*ast.AssignStmt); ok && init.Tok == token.DEFINE {
+			addIdents(init.Lhs...)
+		}
+	case *ast.RangeStmt:
+		if l.Tok == token.DEFINE {
+			addIdents(l.Key, l.Value)
+		}
+	}
+	return names
+}
+
+func specUsesNames(spec *specir.LoopSpec, names map[string]bool) bool {
+	if len(names) == 0 {
 		return false
 	}
-
-	conv := newContractConverter()
-	checks := generateLoopChecks(spec, conv)
-
-	newBody, modified := insertLoopChecks(rangeStmt.Body, checks)
-	rangeStmt.Body = &ast.BlockStmt{List: newBody}
-
-	return modified
+	for _, inv := range spec.Invariants {
+		if mentionsVars(inv.Expr, names) {
+			return true
+		}
+	}
+	return spec.Variant != nil && mentionsVars(spec.Variant, names)
 }
 
 type loopChecks struct {
@@ -111,6 +159,11 @@ func generateLoopChecks(spec *specir.LoopSpec, conv *contractConverter) *loopChe
 					spec.StartPos,
 				),
 			},
+			&ast.AssignStmt{
+				Lhs: []ast.Expr{&ast.Ident{Name: beforeVarName}},
+				Tok: token.ASSIGN,
+				Rhs: []ast.Expr{&ast.Ident{Name: afterVarName}},
+			},
 		)
 	}
 
@@ -118,20 +171,63 @@ func generateLoopChecks(spec *specir.LoopSpec, conv *contractConverter) *loopChe
 }
 
 func insertLoopChecks(body *ast.BlockStmt, checks *loopChecks) (newList []ast.Stmt, modified bool) {
-	if body == nil || checks == nil {
-		return nil, false
-	}
-
-	modified = len(checks.beginStmts) > 0 || len(checks.endStmts) > 0
-	if !modified {
+	if body == nil || len(checks.endStmts) == 0 {
+		if body == nil {
+			return nil, false
+		}
 		return body.List, false
 	}
-
-	newList = make([]ast.Stmt, 0,
-		len(checks.beginStmts)+len(body.List)+len(checks.endStmts))
-	newList = append(newList, checks.beginStmts...)
-	newList = append(newList, body.List...)
+	newList = insertChecksBeforeContinue(body.List, checks.endStmts)
 	newList = append(newList, checks.endStmts...)
-
 	return newList, true
+}
+
+func insertChecksBeforeContinue(stmts []ast.Stmt, checks []ast.Stmt) []ast.Stmt {
+	result := make([]ast.Stmt, 0, len(stmts)+len(checks))
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.BranchStmt:
+			if s.Tok == token.CONTINUE && s.Label == nil {
+				result = append(result, checks...)
+			}
+		case *ast.BlockStmt:
+			s.List = insertChecksBeforeContinue(s.List, checks)
+		case *ast.IfStmt:
+			s.Body.List = insertChecksBeforeContinue(s.Body.List, checks)
+			if elseBlock, ok := s.Else.(*ast.BlockStmt); ok {
+				elseBlock.List = insertChecksBeforeContinue(elseBlock.List, checks)
+			} else if elseIf, ok := s.Else.(*ast.IfStmt); ok {
+				insertChecksInIf(elseIf, checks)
+			}
+		case *ast.SwitchStmt:
+			insertChecksInCaseClauses(s.Body.List, checks)
+		case *ast.TypeSwitchStmt:
+			insertChecksInCaseClauses(s.Body.List, checks)
+		case *ast.SelectStmt:
+			for _, item := range s.Body.List {
+				if clause, ok := item.(*ast.CommClause); ok {
+					clause.Body = insertChecksBeforeContinue(clause.Body, checks)
+				}
+			}
+		}
+		result = append(result, stmt)
+	}
+	return result
+}
+
+func insertChecksInIf(stmt *ast.IfStmt, checks []ast.Stmt) {
+	stmt.Body.List = insertChecksBeforeContinue(stmt.Body.List, checks)
+	if elseBlock, ok := stmt.Else.(*ast.BlockStmt); ok {
+		elseBlock.List = insertChecksBeforeContinue(elseBlock.List, checks)
+	} else if elseIf, ok := stmt.Else.(*ast.IfStmt); ok {
+		insertChecksInIf(elseIf, checks)
+	}
+}
+
+func insertChecksInCaseClauses(items []ast.Stmt, checks []ast.Stmt) {
+	for _, item := range items {
+		if clause, ok := item.(*ast.CaseClause); ok {
+			clause.Body = insertChecksBeforeContinue(clause.Body, checks)
+		}
+	}
 }

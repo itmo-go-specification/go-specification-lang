@@ -73,16 +73,24 @@ func extractForallRange(conv exprConverter, body specir.Expr, varName string) *r
 	if !ok || impl.Op != specir.OpImplies {
 		return nil
 	}
-	lo, hi, inclusive := extractBounds(impl.Left, varName)
+	lo, hi, inclusive, remaining := splitBounds(impl.Left, varName)
 	if lo == nil || hi == nil {
 		return nil
+	}
+	predicate := impl.Right
+	if len(remaining) > 0 {
+		predicate = &specir.ExprBinary{
+			Op:    specir.OpImplies,
+			Left:  joinAnd(remaining),
+			Right: predicate,
+		}
 	}
 	convertedLo, convertedHi := convertRangeBounds(conv, lo, hi)
 	return &rangeInfo{
 		lo:        convertedLo,
 		hi:        convertedHi,
 		inclusive: inclusive,
-		body:      conv.Convert(impl.Right),
+		body:      conv.Convert(predicate),
 	}
 }
 
@@ -93,21 +101,60 @@ func extractForallRange(conv exprConverter, body specir.Expr, varName string) *r
 // where guard encodes the range of the bound variable.
 // Returns nil if the pattern is not recognised.
 func extractExistsRange(conv exprConverter, body specir.Expr, varName string) *rangeInfo {
-	and, ok := body.(*specir.ExprBinary)
-	if !ok || and.Op != specir.OpAnd {
-		return nil
-	}
-	lo, hi, inclusive := extractBounds(and.Left, varName)
+	lo, hi, inclusive, remaining := splitBounds(body, varName)
 	if lo == nil || hi == nil {
 		return nil
+	}
+	predicate := joinAnd(remaining)
+	if predicate == nil {
+		predicate = &specir.ExprLiteral{Kind: specir.LitBool, Bool: true}
 	}
 	convertedLo, convertedHi := convertRangeBounds(conv, lo, hi)
 	return &rangeInfo{
 		lo:        convertedLo,
 		hi:        convertedHi,
 		inclusive: inclusive,
-		body:      conv.Convert(and.Right),
+		body:      conv.Convert(predicate),
 	}
+}
+
+// splitBounds flattens conjunctions, consumes one lower and one upper bound,
+// and returns every other condition in its original order.
+func splitBounds(expr specir.Expr, varName string) (lo, hi specir.Expr, inclusive bool, remaining []specir.Expr) {
+	for _, term := range flattenAnd(expr) {
+		if lo == nil {
+			if bound := extractLowerBound(term, varName); bound != nil {
+				lo = bound
+				continue
+			}
+		}
+		if hi == nil {
+			if bound, boundInclusive := extractUpperBound(term, varName); bound != nil {
+				hi, inclusive = bound, boundInclusive
+				continue
+			}
+		}
+		remaining = append(remaining, term)
+	}
+	return lo, hi, inclusive, remaining
+}
+
+func flattenAnd(expr specir.Expr) []specir.Expr {
+	if and, ok := expr.(*specir.ExprBinary); ok && and.Op == specir.OpAnd {
+		return append(flattenAnd(and.Left), flattenAnd(and.Right)...)
+	}
+	return []specir.Expr{expr}
+}
+
+func joinAnd(exprs []specir.Expr) specir.Expr {
+	if len(exprs) == 0 {
+		return nil
+	}
+	result := exprs[0]
+	for _, expr := range exprs[1:] {
+		result = &specir.ExprBinary{Op: specir.OpAnd, Left: result, Right: expr}
+	}
+	return result
 }
 
 // extractBounds tries to parse a guard expression of the form:
@@ -117,25 +164,15 @@ func extractExistsRange(conv exprConverter, body specir.Expr, varName string) *r
 //
 // Returns (lo, hi, inclusive) as IR Expr nodes, or nil bounds if the pattern is not matched.
 func extractBounds(guard specir.Expr, varName string) (lo, hi specir.Expr, inclusive bool) {
-	// Case: lo <= i && i < hi  OR  lo <= i && i <= hi
-	if and, ok := guard.(*specir.ExprBinary); ok && and.Op == specir.OpAnd {
-		loExpr := extractLowerBound(and.Left, varName)
-		hiExpr, inclusive := extractUpperBound(and.Right, varName)
-		if loExpr != nil && hiExpr != nil {
-			return loExpr, hiExpr, inclusive
-		}
-		// Try reversed order: i < hi && lo <= i
-		loExpr = extractLowerBound(and.Right, varName)
-		hiExpr, inclusive = extractUpperBound(and.Left, varName)
-		if loExpr != nil && hiExpr != nil {
-			return loExpr, hiExpr, inclusive
-		}
+	loExpr, hiExpr, inclusive, _ := splitBounds(guard, varName)
+	if loExpr != nil && hiExpr != nil {
+		return loExpr, hiExpr, inclusive
 	}
 
 	return nil, nil, false
 }
 
-// extractLowerBound matches  lo <= i  (i.e. ExprBinary{OpLe, lo, ExprVar{varName}}).
+// extractLowerBound matches  lo <= i  or  i >= lo.
 func extractLowerBound(expr specir.Expr, varName string) specir.Expr {
 	bin, ok := expr.(*specir.ExprBinary)
 	if !ok {
@@ -146,10 +183,14 @@ func extractLowerBound(expr specir.Expr, varName string) specir.Expr {
 			return bin.Left
 		}
 	}
+	if bin.Op == specir.OpGe && isVar(bin.Left, varName) {
+		return bin.Right
+	}
 	return nil
 }
 
-// extractUpperBound matches i < hi or i <= hi and reports whether the bound is inclusive.
+// extractUpperBound matches i < hi, i <= hi, hi > i or hi >= i and reports
+// whether the bound is inclusive.
 func extractUpperBound(expr specir.Expr, varName string) (specir.Expr, bool) {
 	bin, ok := expr.(*specir.ExprBinary)
 	if !ok {
@@ -164,6 +205,16 @@ func extractUpperBound(expr specir.Expr, varName string) (specir.Expr, bool) {
 	case specir.OpLe:
 		if isVar(bin.Left, varName) {
 			return bin.Right, true
+		}
+	case specir.OpGt:
+		// hi > i
+		if isVar(bin.Right, varName) {
+			return bin.Left, false
+		}
+	case specir.OpGe:
+		// hi >= i
+		if isVar(bin.Right, varName) {
+			return bin.Left, true
 		}
 	}
 	return nil, false

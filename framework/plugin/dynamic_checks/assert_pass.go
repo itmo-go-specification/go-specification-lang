@@ -26,6 +26,7 @@ func applyAssertPass(astData *data.ASTData) bool {
 
 func applyAssertsToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl) bool {
 	conv := newContractConverter()
+	conv.SetFuncVarTypes(funcDecl)
 	hasAsserts := false
 
 	ast.Inspect(funcDecl.Body, func(n ast.Node) bool {
@@ -49,7 +50,7 @@ func applyAssertsToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl) bool {
 		snapshots = append(snapshots, &ast.AssignStmt{
 			Lhs: []ast.Expr{&ast.Ident{Name: oldInfo.name}},
 			Tok: token.DEFINE,
-			Rhs: []ast.Expr{conv.Convert(oldInfo.expr)},
+			Rhs: []ast.Expr{conv.OldSnapshotExpr(oldInfo)},
 		})
 		oldInfo.isDeclared = true
 	}

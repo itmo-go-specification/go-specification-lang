@@ -34,8 +34,12 @@ type contractConverter struct {
 }
 
 type oldVarInfo struct {
-	name       string
-	expr       specir.Expr
+	name string
+	expr specir.Expr
+	// indexed is set when expr is the container of an indexed \old expression
+	// whose index depends on a quantifier variable; the index is then applied
+	// to the snapshot instead of being evaluated before the quantifier.
+	indexed    bool
 	isDeclared bool
 }
 
@@ -102,19 +106,81 @@ func (c *contractConverter) Convert(expr specir.Expr) ast.Expr {
 }
 
 func (c *contractConverter) CollectOld(expr specir.Expr) {
+	c.collectOld(expr, nil)
+}
+
+func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bool) {
 	specir.Walk(expr, func(e specir.Expr) bool {
-		if old, ok := e.(*specir.ExprOld); ok {
-			if _, exists := c.oldVars[old.Inner]; !exists {
+		switch e := e.(type) {
+		case *specir.ExprOld:
+			if _, exists := c.oldVars[e.Inner]; !exists {
+				snapshot, indexed := oldSnapshotTarget(e.Inner, boundVars)
 				c.counter++
-				c.oldVars[old.Inner] = &oldVarInfo{
-					name: fmt.Sprintf("__old_%d", c.counter),
-					expr: old.Inner,
+				c.oldVars[e.Inner] = &oldVarInfo{
+					name:    fmt.Sprintf("__old_%d", c.counter),
+					expr:    snapshot,
+					indexed: indexed,
 				}
-				c.oldOrder = append(c.oldOrder, old.Inner)
+				c.oldOrder = append(c.oldOrder, e.Inner)
 			}
+		case *specir.ExprQuantifier:
+			nested := make(map[string]bool, len(boundVars)+len(e.Vars))
+			for name := range boundVars {
+				nested[name] = true
+			}
+			for _, variable := range e.Vars {
+				nested[variable.Name] = true
+			}
+			c.collectOld(e.Body, nested)
+			return false
 		}
 		return true
 	})
+}
+
+// oldSnapshotTarget lifts an indexed expression such as a[i], where the index
+// refers to a quantifier variable, to its container a, which can be captured
+// before the quantifier variable enters scope.
+func oldSnapshotTarget(expr specir.Expr, boundVars map[string]bool) (specir.Expr, bool) {
+	dependsOnBound := false
+	root := expr
+	for {
+		index, ok := root.(*specir.ExprIndex)
+		if !ok {
+			break
+		}
+		if mentionsVars(index.Index, boundVars) {
+			dependsOnBound = true
+		}
+		root = index.Base
+	}
+	v, ok := root.(*specir.ExprVar)
+	if !ok || !dependsOnBound {
+		return expr, false
+	}
+	return v, true
+}
+
+func mentionsVars(expr specir.Expr, names map[string]bool) bool {
+	found := false
+	specir.Walk(expr, func(e specir.Expr) bool {
+		if v, ok := e.(*specir.ExprVar); ok && names[v.Name] {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// replaceIndexRoot rebuilds an index chain with its container replaced by name.
+func replaceIndexRoot(expr specir.Expr, name string) specir.Expr {
+	index, ok := expr.(*specir.ExprIndex)
+	if !ok {
+		return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: expr.GetSpan()}, Name: name}
+	}
+	replaced := *index
+	replaced.Base = replaceIndexRoot(index.Base, name)
+	return &replaced
 }
 
 func (c *contractConverter) GetOldVars() []*oldVarInfo {
@@ -125,6 +191,27 @@ func (c *contractConverter) GetOldVars() []*oldVarInfo {
 	return result
 }
 
+func (c *contractConverter) OldSnapshotExpr(info *oldVarInfo) ast.Expr {
+	source := c.Convert(info.expr)
+	v, ok := info.expr.(*specir.ExprVar)
+	if !ok {
+		return source
+	}
+	sliceType, ok := c.varTypes[v.Name].(*ast.ArrayType)
+	if !ok || sliceType.Len != nil {
+		return source
+	}
+	emptySlice := &ast.CallExpr{
+		Fun:  &ast.ArrayType{Elt: sliceType.Elt},
+		Args: []ast.Expr{&ast.Ident{Name: "nil"}},
+	}
+	return &ast.CallExpr{
+		Fun:      &ast.Ident{Name: "append"},
+		Args:     []ast.Expr{emptySlice, source},
+		Ellipsis: token.Pos(1),
+	}
+}
+
 func (c *contractConverter) newVar() string {
 	c.counter++
 	return strconv.Itoa(c.counter)
@@ -132,6 +219,9 @@ func (c *contractConverter) newVar() string {
 
 func (c *contractConverter) convertOld(old *specir.ExprOld) ast.Expr {
 	if info, exists := c.oldVars[old.Inner]; exists && info.isDeclared {
+		if info.indexed {
+			return c.Convert(replaceIndexRoot(old.Inner, info.name))
+		}
 		return &ast.Ident{Name: info.name}
 	}
 	return c.Convert(old.Inner)

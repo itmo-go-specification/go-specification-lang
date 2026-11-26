@@ -85,7 +85,7 @@ func applyContractToFunc(funcDecl *ast.FuncDecl, contract *specir.FuncContract, 
 		newStmts = append(newStmts, &ast.AssignStmt{
 			Lhs: []ast.Expr{&ast.Ident{Name: oldInfo.name}},
 			Tok: token.DEFINE,
-			Rhs: []ast.Expr{conv.Convert(oldInfo.expr)},
+			Rhs: []ast.Expr{conv.OldSnapshotExpr(oldInfo)},
 		})
 		oldInfo.isDeclared = true
 	}

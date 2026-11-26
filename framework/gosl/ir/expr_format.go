@@ -37,6 +37,10 @@ func formatExpr(sb *strings.Builder, e Expr) {
 		}
 	case *ExprVar:
 		sb.WriteString(t.Name)
+	case *ExprSelector:
+		formatExpr(sb, t.Expr)
+		sb.WriteString(".")
+		sb.WriteString(t.Field)
 	case *ExprUnary:
 		sb.WriteString("(")
 		sb.WriteString(t.Op.String())

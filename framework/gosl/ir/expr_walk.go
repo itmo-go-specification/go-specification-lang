@@ -8,6 +8,8 @@ func Walk(expr Expr, visitor Visitor) {
 	}
 
 	switch e := expr.(type) {
+	case *ExprSelector:
+		Walk(e.Expr, visitor)
 	case *ExprUnary:
 		Walk(e.Expr, visitor)
 	case *ExprBinary:

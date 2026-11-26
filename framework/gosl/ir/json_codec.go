@@ -88,6 +88,12 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Span: t.GetSpan(),
 			Name: t.Name,
 		}, nil
+	case *ExprSelector:
+		base, err := marshalExpr(t.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "selector", Span: t.GetSpan(), Expr: base, Name: t.Field}, nil
 	case *ExprUnary:
 		inner, err := marshalExpr(t.Expr)
 		if err != nil {
@@ -248,6 +254,12 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			BaseExpr: BaseExpr{Span: j.Span},
 			Name:     j.Name,
 		}, nil
+	case "selector":
+		base, err := unmarshalExpr(j.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprSelector{BaseExpr: BaseExpr{Span: j.Span}, Expr: base, Field: j.Name}, nil
 	case "unary":
 		inner, err := unmarshalExpr(j.Expr)
 		if err != nil {

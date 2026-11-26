@@ -115,11 +115,12 @@ rel_op
     : '==' | '!=' | '<=' | '>=' | '>' | '<'
     ;
 // Same convention as `term`: alternatives are ordered from the highest to the
-// lowest precedence (! > && > ^^ > || > ==> > <==> > ?: > binders/naming).
+// lowest precedence (! > && > ^^ > || > ==> > <==> > ==/!= > ?: > binders/naming).
 pred
     : '\\true'                          # logical_true_pred
     | '\\false'                         # logical_false_pred
     | term (rel_op term)+               # comparison_pred
+    | poly_id                           # variable_pred
     | ident '(' term (',' term)* ')'    # predicate_application_pred
     | '(' pred ')'                      # parentheses_pred
     | '!' pred                          # negation_pred
@@ -128,6 +129,7 @@ pred
     | pred '||' pred                    # disjunction_pred
     | <assoc=right> pred '==>' pred     # implication_pred
     | pred '<==>' pred                  # equivalence_pred
+    | pred op=('==' | '!=') pred        # predicate_comparison_pred
     | <assoc=right> pred '?' pred ':' pred # ternary_condition_pred
     | term '?' pred ':' pred            # ternary_condition_term_pred
     | '\\let' id '=' term ';' pred      # local_binding_pred

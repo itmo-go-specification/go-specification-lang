@@ -16,34 +16,83 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+type acslErrorListener struct {
+	*antlr.DefaultErrorListener
+	err error
+}
+
+func (l *acslErrorListener) SyntaxError(_ antlr.Recognizer, _ interface{}, line, column int, msg string, _ antlr.RecognitionException) {
+	if l.err == nil {
+		l.err = fmt.Errorf("line %d:%d: %s", line, column, msg)
+	}
+}
+
 func buildSpecModuleACSL_ANTLR(spec *specir.SpecModule, blocks []RawSpecBlock) (*specir.SpecModule, error) {
-	for i, v := range blocks {
+	if spec == nil {
+		spec = &specir.SpecModule{}
+	}
+	if spec.LogicDecls == nil {
+		spec.LogicDecls = make(map[string]*specir.LogicDecl)
+	}
+
+	for i, block := range blocks {
 		// log.Debug("i=", i, "block:", v.Text, "Start:", v.Start, "End:", v.End)
 		log.Debug("---------- Build SpecModule ----------")
 
-		is := antlr.NewInputStream(v.Text)
-		lexer := acsl.NewACSLLexer(is)
+		input := antlr.NewInputStream(block.Text)
+		lexer := acsl.NewACSLLexer(input)
+
+		parseErrors := &acslErrorListener{
+			DefaultErrorListener: antlr.NewDefaultErrorListener(),
+		}
+		lexer.RemoveErrorListeners()
+		lexer.AddErrorListener(parseErrors)
+
 		tokens := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
 		parser := acsl.NewACSLParser(tokens)
 		parser.BuildParseTrees = true
+		parser.RemoveErrorListeners()
+		parser.AddErrorListener(parseErrors)
 
 		tree := parser.Acsl_comment()
-		jsonStr, _ := DumpTreeAsJSON(parser, tokens, tree.(antlr.Tree))
-		path, _ := writeJSONForBlock("acsl_trees", v, jsonStr, i)
-		log.Debug("ACSL ast wrote:", path)
-
-		builder := newACSLBuilder(spec, v) // v = RawSpecBlock
-		if err := builder.BuildFromAcslComment(tree); err != nil {
-			log.Debug("Finshed building spec from block:", i)
+		if parseErrors.err != nil {
+			return nil, fmt.Errorf("parse ACSL block %d in %s: %w", i+1, block.Start.File, parseErrors.err)
 		}
 
-		b, _ := json.MarshalIndent(spec, "", "  ")
-		path, _ = writeSpecModuleJSON("acsl_trees", string(b), "spec_"+strconv.Itoa(i))
-		log.Debug("Spec wrote: ", path)
+		builder := newACSLBuilder(spec, block)
+		if err := builder.BuildFromAcslComment(tree); err != nil {
+			return nil, fmt.Errorf("build ACSL block %d in %s: %w", i+1, block.Start.File, err)
+		}
+
+		// JSON files are needed only for diagnostics and should not affect
+		// on the success of building the SpecModule.
+		jsonStr, err := DumpTreeAsJSON(parser, tokens, tree.(antlr.Tree))
+		if err != nil {
+			log.Warnf("could not serialize ACSL tree for block %d: %v", i+1, err)
+		} else if path, err := writeJSONForBlock("acsl_trees", block, jsonStr, i); err != nil {
+			log.Warnf("could not write ACSL tree for block %d: %v", i+1, err)
+		} else {
+			log.Debug("ACSL AST written: ", path)
+		}
+
+		if data, err := json.MarshalIndent(spec, "", "  "); err != nil {
+			log.Warnf("could not serialize spec after block %d: %v", i+1, err)
+		} else if path, err := writeSpecModuleJSON("acsl_trees", string(data), "spec_"+strconv.Itoa(i)); err != nil {
+			log.Warnf("could not write spec after block %d: %v", i+1, err)
+		} else {
+			log.Debug("Spec written: ", path)
+		}
 	}
-	b, _ := json.MarshalIndent(spec, "", "  ")
-	_, _ = writeSpecModuleJSON("acsl_trees", string(b), "spec_final")
-	return spec, fmt.Errorf("BuildSpecModuleACSL_ANTLR not implemented")
+
+	if data, err := json.MarshalIndent(spec, "", "  "); err != nil {
+		log.Warnf("could not serialize final spec: %v", err)
+	} else if path, err := writeSpecModuleJSON("acsl_trees", string(data), "spec_final"); err != nil {
+		log.Warnf("could not write final spec: %v", err)
+	} else {
+		log.Debug("Final spec written: ", path)
+	}
+
+	return spec, nil
 }
 
 func writeSpecModuleJSON(outDir string, jsonStr string, filename string) (string, error) {

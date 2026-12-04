@@ -10,8 +10,8 @@ requires \forall i integer; (0 <= i) && (i < n) ==> acc(&a[i]) && (a[i] >= 0);
 ensures \result >= 0;
 */
 func SumPositive(a []int, n int) int {
-	checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 5, "precondition")
-	checks.CheckAt(n == len(a), "../../../samples/projects/forall/forall.go", 6, "precondition")
+	checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 7, "precondition")
+	checks.CheckAt(n == len(a), "../../../samples/projects/forall/forall.go", 8, "precondition")
 	checks.CheckAt(func() bool {
 		for i := 0; i < n; i++ {
 			if !(acc(&a[i]) && a[i] >= 0) {
@@ -19,16 +19,16 @@ func SumPositive(a []int, n int) int {
 			}
 		}
 		return true
-	}(), "../../../samples/projects/forall/forall.go", 7, "precondition")
+	}(), "../../../samples/projects/forall/forall.go", 9, "precondition")
 	var __result_0 int
 	defer func() {
-		checks.CheckAt(__result_0 >= 0, "../../../samples/projects/forall/forall.go", 8, "postcondition")
+		checks.CheckAt(__result_0 >= 0, "../../../samples/projects/forall/forall.go", 10, "postcondition")
 	}()
 	s := 0
 
 	for i := 0; i < n; i++ {
-		checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 14, "loop invariant")
-		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/forall/forall.go", 14, "loop invariant")
+		checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 16, "loop invariant")
+		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/forall/forall.go", 16, "loop invariant")
 		checks.CheckAt(func() bool {
 			for j := 0; j < n; j++ {
 				if !(acc(&a[j]) && a[j] >= 0) {
@@ -36,11 +36,11 @@ func SumPositive(a []int, n int) int {
 				}
 			}
 			return true
-		}(), "../../../samples/projects/forall/forall.go", 14, "loop invariant")
-		checks.CheckAt(s >= 0, "../../../samples/projects/forall/forall.go", 14, "loop invariant")
+		}(), "../../../samples/projects/forall/forall.go", 16, "loop invariant")
+		checks.CheckAt(s >= 0, "../../../samples/projects/forall/forall.go", 16, "loop invariant")
 		s += a[i]
-		checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 14, "loop invariant")
-		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/forall/forall.go", 14, "loop invariant")
+		checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 16, "loop invariant")
+		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/forall/forall.go", 16, "loop invariant")
 		checks.CheckAt(func() bool {
 			for j := 0; j < n; j++ {
 				if !(acc(&a[j]) && a[j] >= 0) {
@@ -48,8 +48,8 @@ func SumPositive(a []int, n int) int {
 				}
 			}
 			return true
-		}(), "../../../samples/projects/forall/forall.go", 14, "loop invariant")
-		checks.CheckAt(s >= 0, "../../../samples/projects/forall/forall.go", 14, "loop invariant")
+		}(), "../../../samples/projects/forall/forall.go", 16, "loop invariant")
+		checks.CheckAt(s >= 0, "../../../samples/projects/forall/forall.go", 16, "loop invariant")
 	}
 	{
 		__result_0 = s
@@ -67,7 +67,7 @@ ensures \forall i integer; (0 <= i) && (i < n) ==> acc(&a[i]);
 ensures \exists i integer; (0 <= i) && (i < n) && (\result == a[i]);
 */
 func FirstElement(a []int, n int) int {
-	checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 27, "precondition")
+	checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 29, "precondition")
 	checks.CheckAt(func() bool {
 		for i := 0; i < n; i++ {
 			if !(acc(&a[i])) {
@@ -75,11 +75,11 @@ func FirstElement(a []int, n int) int {
 			}
 		}
 		return true
-	}(), "../../../samples/projects/forall/forall.go", 28, "precondition")
-	checks.CheckAt(n > 0, "../../../samples/projects/forall/forall.go", 29, "precondition")
+	}(), "../../../samples/projects/forall/forall.go", 30, "precondition")
+	checks.CheckAt(n > 0, "../../../samples/projects/forall/forall.go", 31, "precondition")
 	var __result_0 int
 	defer func() {
-		checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 30, "postcondition")
+		checks.CheckAt(acc(a), "../../../samples/projects/forall/forall.go", 32, "postcondition")
 	}()
 	defer func() {
 		checks.CheckAt(func() bool {
@@ -89,7 +89,7 @@ func FirstElement(a []int, n int) int {
 				}
 			}
 			return true
-		}(), "../../../samples/projects/forall/forall.go", 31, "postcondition")
+		}(), "../../../samples/projects/forall/forall.go", 33, "postcondition")
 	}()
 	defer func() {
 		checks.CheckAt(func() bool {
@@ -99,7 +99,7 @@ func FirstElement(a []int, n int) int {
 				}
 			}
 			return false
-		}(), "../../../samples/projects/forall/forall.go", 32, "postcondition")
+		}(), "../../../samples/projects/forall/forall.go", 34, "postcondition")
 	}()
 	{
 		__result_0 = a[0]

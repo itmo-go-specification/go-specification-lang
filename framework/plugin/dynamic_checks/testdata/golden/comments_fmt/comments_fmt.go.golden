@@ -46,7 +46,7 @@ func LoopLineAnnotation(n int) int {
 	return i
 }
 
-// TODO: incorrect golden
+// TODO[GOLDEN]: incorrect golden
 func LoopBlockAnnotation(n int) int {
 	i := 0
 

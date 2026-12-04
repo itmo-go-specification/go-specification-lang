@@ -1,3 +1,5 @@
+// TODO[GOLDEN]: incorrect golden
+
 package notation
 
 /*
@@ -10,11 +12,11 @@ ensures \result >= 0;
 func SumPositive(a []int, n int) int {
 	s := 0
 
-	/*@ 
-	loop invariant acc(a);
-    loop invariant (0 <= i) && (i <= n);
-    loop invariant \forall j integer; (0 <= j) && (j < n) ==> acc(&a[j]) && a[j] >= 0;
-    loop invariant s >= 0 ;
+	/*@
+		loop invariant acc(a);
+	    loop invariant (0 <= i) && (i <= n);
+	    loop invariant \forall j integer; (0 <= j) && (j < n) ==> acc(&a[j]) && a[j] >= 0;
+	    loop invariant s >= 0 ;
 	*/
 	for i := 0; i < n; i++ {
 		s += a[i]

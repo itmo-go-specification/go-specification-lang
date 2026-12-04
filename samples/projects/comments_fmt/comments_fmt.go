@@ -31,7 +31,7 @@ func Assertions(n int) int {
 	/*@ assert n + 0 == n; */
 
 	/*
-		@ assert n >= 0 ==> n >= 0;
+		@ assert n >= 0 ==> n >= 0; // TODO[GOLDEN]: incorrect golden
 	*/
 
 	return n
@@ -48,6 +48,7 @@ func LoopLineAnnotation(n int) int {
 	return i
 }
 
+// TODO[GOLDEN]: incorrect golden
 func LoopBlockAnnotation(n int) int {
 	i := 0
 

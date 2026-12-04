@@ -232,15 +232,12 @@ func TestHybridMapping_AddInterval_Overlap(t *testing.T) {
 		SourcePos: SourcePosition{File: "source.go", Offset: 10},
 	}
 
-	err := mapping.AddInterval(interval1)
-	if err == nil {
-		t.Errorf("AddInterval() expected error for overlapping intervals, got nil")
+	if err := mapping.AddInterval(interval1); err != nil {
+		t.Fatalf("AddInterval() unexpected error for first interval: %v", err)
 	}
 
-	err = mapping.AddInterval(interval2)
-
-	if err == nil {
-		t.Errorf("AddInterval() expected error for overlapping intervals, got nil")
+	if err := mapping.AddInterval(interval2); err == nil {
+		t.Fatal("AddInterval() expected error for overlapping interval, got nil")
 	}
 }
 

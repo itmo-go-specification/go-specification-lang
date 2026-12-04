@@ -1,11 +1,9 @@
 package front
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	specir "gpma/framework/gosl/ir"
@@ -72,31 +70,31 @@ func buildSpecModuleACSL_ANTLR(spec *specir.SpecModule, blocks []RawSpecBlock) (
 
 		// JSON files are needed only for diagnostics and should not affect
 		// on the success of building the SpecModule.
-		jsonStr, err := DumpTreeAsJSON(parser, tokens, tree.(antlr.Tree))
-		if err != nil {
-			log.Warnf("could not serialize ACSL tree for block %d: %v", i+1, err)
-		} else if path, err := writeJSONForBlock("acsl_trees", block, jsonStr, i); err != nil {
-			log.Warnf("could not write ACSL tree for block %d: %v", i+1, err)
-		} else {
-			log.Debug("ACSL AST written: ", path)
-		}
+		// jsonStr, err := DumpTreeAsJSON(parser, tokens, tree.(antlr.Tree))
+		// if err != nil {
+		// 	log.Warnf("could not serialize ACSL tree for block %d: %v", i+1, err)
+		// } else if path, err := writeJSONForBlock("acsl_trees", block, jsonStr, i); err != nil {
+		// 	log.Warnf("could not write ACSL tree for block %d: %v", i+1, err)
+		// } else {
+		// 	log.Debug("ACSL AST written: ", path)
+		// }
 
-		if data, err := json.MarshalIndent(spec, "", "  "); err != nil {
-			log.Warnf("could not serialize spec after block %d: %v", i+1, err)
-		} else if path, err := writeSpecModuleJSON("acsl_trees", string(data), "spec_"+strconv.Itoa(i)); err != nil {
-			log.Warnf("could not write spec after block %d: %v", i+1, err)
-		} else {
-			log.Debug("Spec written: ", path)
-		}
+		// if data, err := json.MarshalIndent(spec, "", "  "); err != nil {
+		// 	log.Warnf("could not serialize spec after block %d: %v", i+1, err)
+		// } else if path, err := writeSpecModuleJSON("acsl_trees", string(data), "spec_"+strconv.Itoa(i)); err != nil {
+		// 	log.Warnf("could not write spec after block %d: %v", i+1, err)
+		// } else {
+		// 	log.Debug("Spec written: ", path)
+		// }
 	}
 
-	if data, err := json.MarshalIndent(spec, "", "  "); err != nil {
-		log.Warnf("could not serialize final spec: %v", err)
-	} else if path, err := writeSpecModuleJSON("acsl_trees", string(data), "spec_final"); err != nil {
-		log.Warnf("could not write final spec: %v", err)
-	} else {
-		log.Debug("Final spec written: ", path)
-	}
+	// if data, err := json.MarshalIndent(spec, "", "  "); err != nil {
+	// 	log.Warnf("could not serialize final spec: %v", err)
+	// } else if path, err := writeSpecModuleJSON("acsl_trees", string(data), "spec_final"); err != nil {
+	// 	log.Warnf("could not write final spec: %v", err)
+	// } else {
+	// 	log.Debug("Final spec written: ", path)
+	// }
 
 	//return spec, fmt.Errorf("BuildSpecModuleACSL_ANTLR not implemented")
 	return spec, nil

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	specir "gpma/framework/gosl/ir"
 
@@ -39,7 +40,12 @@ func buildSpecModuleACSL_ANTLR(spec *specir.SpecModule, blocks []RawSpecBlock) (
 		// log.Debug("i=", i, "block:", v.Text, "Start:", v.Start, "End:", v.End)
 		log.Debug("---------- Build SpecModule ----------")
 
-		input := antlr.NewInputStream(block.Text)
+		text := block.Text
+		if strings.HasPrefix(text, "//") && !strings.HasSuffix(text, "\n") && !strings.HasSuffix(text, "\r") {
+			text += "\n"
+		}
+
+		input := antlr.NewInputStream(text)
 		lexer := acsl.NewACSLLexer(input)
 
 		parseErrors := &acslErrorListener{
@@ -92,6 +98,7 @@ func buildSpecModuleACSL_ANTLR(spec *specir.SpecModule, blocks []RawSpecBlock) (
 		log.Debug("Final spec written: ", path)
 	}
 
+	//return spec, fmt.Errorf("BuildSpecModuleACSL_ANTLR not implemented")
 	return spec, nil
 }
 

@@ -50,6 +50,11 @@ unary_op
     | '&'
     ;
 
+// Alternatives of a left-recursive ANTLR rule are listed from the highest to
+// the lowest precedence. Binary operators follow C/ACSL precedence:
+// postfix > unary > multiplicative > additive > shift > & > ^ > | > --> > ?:.
+// Relational and logical operators are deliberately not terms: they belong to
+// `pred`, otherwise `a < b && c < d` would be ambiguous.
 term
     : literal                                           # literal_term
     | poly_id                                           # variable_term
@@ -59,6 +64,10 @@ term
     | '{' term '\\with' '.' id '=' term '}'             # field_func_modifier_term
     | term '->' id                                      # pointer_structure_field_access_term
     | unary_op term                                     # unary_op_term
+// before cast_term, so that `(n) - 1` is not read as the cast `(n)(-1)`
+    | '(' term ')'                                      # parentheses_term
+    | '(' pred ')' '?' term ':' term                    # pred_cond_term
+    | '(' pred '?' term ':' term ')'                    # pred_cond_term
     | '(' type_expr ')' term                            # cast_term
     | term op=('*' | '/' | '%') term                    # binary_op_term
     | term op=('+' | '-') term                          # binary_op_term
@@ -68,13 +77,12 @@ term
     | term op='|' term                                  # binary_op_term
     | term op=('-->' | '<-->') term                     # binary_op_term
     | poly_id '(' term (',' term)* ')'                  # func_application_term
-    | '(' term ')'                                      # parentheses_term
-    | term '?' term ':' term                            # ternary_cond_term
+    | <assoc=right> term '?' term ':' term              # ternary_cond_term
     | '\\let' id '=' term ';' term                      # local_binding_term
     | 'sizeof' '(' term ')'                             # sizeof_term
     | 'sizeof' '(' typeName ')'                         # sizeof_type_term
-    | id ':' term                                       # syntactic_naming_term
-    | string ':' term                                   # syntactic_naming_term
+// No `id ':' term` naming here: it made `bound: 0 <= x` attach the label to
+// the term `0`. Labels are predicate-level (syntactic_naming_pred).
 // oldandresult.tex
     | '\\old' '(' term ')'                              # old_term
     | '\\result'                                        # result_term
@@ -106,20 +114,22 @@ poly_id
 rel_op
     : '==' | '!=' | '<=' | '>=' | '>' | '<'
     ;
+// Same convention as `term`: alternatives are ordered from the highest to the
+// lowest precedence (! > && > ^^ > || > ==> > <==> > ?: > binders/naming).
 pred
     : '\\true'                          # logical_true_pred
     | '\\false'                         # logical_false_pred
     | term (rel_op term)+               # comparison_pred
     | ident '(' term (',' term)* ')'    # predicate_application_pred
     | '(' pred ')'                      # parentheses_pred
-    | pred '&&' pred                    # conjunction_pred
-    | pred '||' pred                    # disjunction_pred
-    | pred '==>' pred                   # implication_pred
-    | pred '<==>' pred                  # equivalence_pred
     | '!' pred                          # negation_pred
+    | pred '&&' pred                    # conjunction_pred
     | pred '^^' pred                    # exclusive_or_pred
+    | pred '||' pred                    # disjunction_pred
+    | <assoc=right> pred '==>' pred     # implication_pred
+    | pred '<==>' pred                  # equivalence_pred
+    | <assoc=right> pred '?' pred ':' pred # ternary_condition_pred
     | term '?' pred ':' pred            # ternary_condition_term_pred
-    | pred '?' pred ':' pred            # ternary_condition_pred
     | '\\let' id '=' term ';' pred      # local_binding_pred
     | '\\let' id '=' pred ';' pred      # local_binding_pred
     | '\\forall' binders ';' pred       # universal_quantification_pred
@@ -143,6 +153,8 @@ pred
     | '\\tagged' '(' location ',' string ')'                        # tagged_pred
     | '\\context_tagged' '(' strings ')'                            # context_tagged_pred
     | '\\report' '(' pred ',' string ')'                            # report_pred
+// a boolean-valued term used as a predicate, e.g. `requires flag;`
+    | term                              # term_pred
 // end of own additions
     ;
 
@@ -155,8 +167,10 @@ binders
     : binder (',' binder)*
     ;
 
+// Both the Go-like `i, j integer` and the ACSL `integer i, j` orders are accepted.
 binder
     : variable_ident (',' variable_ident)* type_expr
+    | type_expr variable_ident (',' variable_ident)*
     ;
 
 type_expr
@@ -208,6 +222,7 @@ parameters
 
 parameter
     : variable_ident (',' variable_ident)* type_expr
+    | type_expr variable_ident (',' variable_ident)*
     ;
 
 // fn_behavior.tex

@@ -15,6 +15,7 @@ import (
 	_ "gpma/framework/plugin/dynamic_checks"
 	_ "gpma/framework/plugin/examples"
 	_ "gpma/framework/plugin/gobra"
+	_ "gpma/framework/plugin/whyml"
 
 	"github.com/urfave/cli/v2"
 

@@ -125,6 +125,11 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 			Op: convertBinaryOp(e.Op),
 			Y:  conv.Convert(e.Right),
 		}
+	case *specir.ExprIndex:
+		return &ast.IndexExpr{
+			X:     conv.Convert(e.Base),
+			Index: conv.Convert(e.Index),
+		}
 	case *specir.ExprCall:
 		return convertCall(conv, e)
 	case *specir.ExprConditional:
@@ -223,6 +228,16 @@ func convertBinaryOp(op specir.BinaryOp) token.Token {
 		return token.LOR
 	case specir.OpXor:
 		return token.XOR
+	case specir.OpBitAnd:
+		return token.AND
+	case specir.OpBitOr:
+		return token.OR
+	case specir.OpBitXor:
+		return token.XOR
+	case specir.OpShl:
+		return token.SHL
+	case specir.OpShr:
+		return token.SHR
 	default:
 		return token.EQL
 	}

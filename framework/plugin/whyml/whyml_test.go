@@ -1,0 +1,345 @@
+package whyml
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"gpma/framework/data"
+	"gpma/framework/gosl/bind"
+	"gpma/framework/gosl/front"
+	"gpma/framework/parser"
+)
+
+// translateSource runs the parsing, binding and translation pipeline on a
+// Go source and returns the WhyML module without location attributes.
+func translateSource(t *testing.T, src string) (string, []Diagnostic) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir) // the annotation parser writes debug files to the cwd
+	path := filepath.Join(dir, "input.go")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	astData := parseAndBind(t, path)
+	res, err := Translate(astData, Options{SourcePath: "input.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return locAttr.ReplaceAllString(res.Module, ""), res.Diagnostics
+}
+
+var locAttr = regexp.MustCompile(`\[#"[^"]*" \d+ \d+ \d+ \d+\] `)
+
+func parseAndBind(t *testing.T, path string) *data.ASTData {
+	t.Helper()
+	astData, err := parser.NewParser().ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := front.CollectRawBlocks(astData.FileSet, astData.File, path)
+	spec, _ := front.BuildSpecModule(blocks)
+	astData, err = bind.Bind(astData, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return astData
+}
+
+func assertContains(t *testing.T, got string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Errorf("output does not contain %q:\n%s", w, got)
+		}
+	}
+}
+
+func TestCallsEvaluatedLeftToRight(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func f(x int) int { return x }
+func g(x int) int { return f(x) - f(x+1) }
+`)
+	// Both operands are let-bound in Go order before the subtraction.
+	assertContains(t, got, "(let o1 = (f x) in let o2 = (f (x + 1)) in (o1 - o2))")
+}
+
+func TestOperandsWithoutCallsAreNotBound(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(a []int, i int) int { return a[i] + i*2 }
+`)
+	assertContains(t, got, "(return ((a[i]) + (i * 2)))")
+}
+
+func TestContinueRunsPostStatement(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(n int) int {
+	c := 0
+	for i := 0; i < n; i++ {
+		if i == 1 { continue }
+		c++
+	}
+	return c
+}
+`)
+	// The native WhyML continue would skip `i <- i + 1`.
+	assertContains(t, got, "(raise Continue);", "with Continue -> () end;\n        i <- (i + 1);")
+	if strings.Contains(got, "continue;") {
+		t.Errorf("native continue used in a loop with a post statement:\n%s", got)
+	}
+}
+
+func TestContinueWithoutPostStatement(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(n int) {
+	for n > 0 {
+		n--
+		if n == 1 { continue }
+	}
+}
+`)
+	assertContains(t, got, "continue;")
+}
+
+func TestBreakInSwitchLeavesSwitch(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		switch i {
+		case 0:
+			break
+		}
+		s++
+	}
+	return s
+}
+`)
+	assertContains(t, got, "(raise Break);", "with Break -> () end;")
+	if strings.Contains(got, "break;") {
+		t.Errorf("native break used inside a switch:\n%s", got)
+	}
+}
+
+func TestLabeledBreakLeavesOuterLoop(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(n int) {
+outer:
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			if j == i { break outer }
+		}
+	}
+}
+`)
+	assertContains(t, got, "(raise Break);", "with Break -> () end;")
+}
+
+func TestParallelAssignment(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(x, y int) (int, int) {
+	x, y = y, x
+	return x, y
+}
+`)
+	// All right-hand sides are evaluated before any assignment.
+	assertContains(t, got, "let r1 = y1 in", "let r2 = x1 in", "x1 <- r1;", "y1 <- r2;")
+}
+
+func TestIndexedAssignmentEvaluatesIndexFirst(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(a []int, i int) {
+	i, a[i] = 1, 2
+}
+`)
+	// a[i] uses the value of i before the assignment i = 1.
+	assertContains(t, got, "let l1 = i1 in", "i1 <- r2;", "(a[l1] <- r3)")
+}
+
+func TestSwapUsesExchange(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(a []int, i, j int) { a[i], a[j] = a[j], a[i] }
+`)
+	assertContains(t, got, "(swap a i j);")
+}
+
+func TestMutableParameter(t *testing.T) {
+	got, _ := translateSource(t, `package p
+/*@ requires n >= 0; ensures \result == \old(n); */
+func g(n int) int {
+	m := n
+	for n > 0 { n-- }
+	return m
+}
+`)
+	// The parameter is copied to a local ref; contracts refer to the
+	// caller's value.
+	assertContains(t, got, "let g (n: int) : int", "requires { [@expl:requires] (n >= 0) }", "let ref n1 = n in", "(result = (old n))")
+}
+
+func TestDivisionIsComputerDivision(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(a, b int) int { return a/b + a%b }
+`)
+	assertContains(t, got, "use mach.int.Int", "((a / b) + (a % b))")
+}
+
+func TestNamedResultsAndBareReturn(t *testing.T) {
+	got, _ := translateSource(t, `package p
+/*@ ensures q * 2 + r == x; */
+func g(x int) (q, r int) {
+	q = x / 2
+	r = x % 2
+	return
+}
+`)
+	assertContains(t, got, "let ref q = 0 in", "let ref r = 0 in", "(return (q, r));",
+		"returns { (result0, result1) -> [@expl:ensures] (((result0 * 2) + result1) = x) }")
+}
+
+func TestPanicIsUnreachable(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(x int) int {
+	if x < 0 { panic("negative") }
+	return x
+}
+`)
+	assertContains(t, got, "[@expl:unreachable panic] absurd")
+}
+
+func TestLoopWithoutVariantDiverges(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func g(n int) {
+	for n != 0 { n-- }
+}
+func h(n int) { g(n) }
+`)
+	assertContains(t, got, "let g (n: int) : unit\n    diverges", "let h (n: int) : unit\n    diverges")
+}
+
+func TestRecursion(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func even(n int) bool { if n == 0 { return true }; return odd(n - 1) }
+func odd(n int) bool { if n == 0 { return false }; return even(n - 1) }
+`)
+	assertContains(t, got, "let rec even (n: int) : bool", "with odd (n: int) : bool")
+}
+
+func TestRangeLoop(t *testing.T) {
+	got, _ := translateSource(t, `package p
+func sum(a []int) int {
+	s := 0
+	for _, v := range a { s += v }
+	return s
+}
+`)
+	assertContains(t, got, "let n1 = length a in", "invariant { [@expl:range index] 0 <= i2 <= n1 }",
+		"variant { n1 - i2 }", "let v = a[i2] in", "i2 <- i2 + 1;")
+}
+
+func TestUnsupportedIsReported(t *testing.T) {
+	got, diags := translateSource(t, `package p
+func g(x int) int { return x << 1 }
+func h(x int) int { return x }
+`)
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "operator << is not supported") {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+	assertContains(t, got, "(* g: not translated:", "let h (x: int) : int")
+}
+
+func TestOrderWarning(t *testing.T) {
+	_, diags := translateSource(t, `package p
+func f(a []int) int { a[0] = 1; return 0 }
+func g(a []int) int { return a[0] + f(a) }
+`)
+	if len(diags) != 1 || !diags[0].Warning || !strings.Contains(diags[0].Message, "does not specify whether a[0] is read") {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+}
+
+// TestWhyMLDemos proves the demo programs when why3 is installed (the
+// development container provides it with Z3 and CVC5).
+func TestWhyMLDemos(t *testing.T) {
+	if _, err := exec.LookPath("why3"); err != nil {
+		t.Skip("why3 not installed")
+	}
+	demo, _ := filepath.Abs("../../../whyml-demo")
+	cases := []struct {
+		file      string
+		unproved  int
+		wantLines []string
+	}{
+		{"sort/insertion_sort.go", 0, nil},
+		{"success/control_flow.go", 0, nil},
+		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "89:", "105:"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			src := filepath.Join(demo, tc.file)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			astData := parseAndBind(t, src)
+			res, err := Translate(astData, Options{SourcePath: src})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range res.Diagnostics {
+				t.Errorf("diagnostic: %s: %s", d.Pos, d.Message)
+			}
+			mlw := filepath.Join(dir, "out.mlw")
+			if err := os.WriteFile(mlw, []byte(res.Module), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg := NewWhyMLPlugin().prover
+			cfg.Timeout = 5
+			goals, err := Prove(t.Context(), cfg, mlw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var failed []string
+			for _, g := range goals {
+				if !g.Proved {
+					failed = append(failed, g.String())
+				}
+			}
+			if len(failed) != tc.unproved {
+				t.Errorf("%d unproved goals, want %d:\n%s", len(failed), tc.unproved, strings.Join(failed, "\n"))
+			}
+			all := strings.Join(failed, "\n")
+			for _, l := range tc.wantLines {
+				if !strings.Contains(all, ":"+l) {
+					t.Errorf("no unproved goal at line %s:\n%s", l, all)
+				}
+			}
+		})
+	}
+}
+
+// TestDemoModulesUpToDate checks that the generated WhyML committed next to
+// the demo sources matches the translator. Regenerate with:
+//
+//	./build/framework file --plugin whyml ../whyml-demo/sort/insertion_sort.go
+func TestDemoModulesUpToDate(t *testing.T) {
+	demo, _ := filepath.Abs("../../../whyml-demo")
+	for _, name := range []string{"sort/insertion_sort", "success/control_flow", "failure/failures"} {
+		t.Run(name, func(t *testing.T) {
+			src := filepath.Join(demo, name+".go")
+			want, err := os.ReadFile(filepath.Join(demo, name+".mlw"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(t.TempDir())
+			res, err := Translate(parseAndBind(t, src), Options{SourcePath: filepath.Base(src)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Module != string(want) {
+				t.Errorf("%s.mlw is out of date; regenerate it with the whyml plugin", name)
+			}
+		})
+	}
+}

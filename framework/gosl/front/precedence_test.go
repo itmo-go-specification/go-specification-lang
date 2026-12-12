@@ -1,0 +1,87 @@
+package front
+
+import (
+	"testing"
+
+	specir "gpma/framework/gosl/ir"
+)
+
+// parseRequires parses `/*@ requires <pred>; */` and returns the predicate.
+func parseRequires(t *testing.T, pred string) specir.Expr {
+	t.Helper()
+	text := "/*@ requires " + pred + "; */"
+	block := RawSpecBlock{
+		Text:  text,
+		Start: specir.Position{File: "test.go", Line: 1, Column: 1},
+		End:   specir.Position{File: "test.go", Offset: len(text), Line: 1, Column: len(text) + 1},
+	}
+	t.Chdir(t.TempDir()) // the builder dumps debug JSON into the working directory
+	spec, _ := BuildSpecModule([]RawSpecBlock{block})
+	if len(spec.FuncContracts) != 1 || len(spec.FuncContracts[0].Requires) != 1 {
+		t.Fatalf("expected one requires clause for %q, got %+v", pred, spec.FuncContracts)
+	}
+	return spec.FuncContracts[0].Requires[0].Expr
+}
+
+func TestExpressionPrecedence(t *testing.T) {
+	cases := []struct{ in, want string }{
+		// term-level arithmetic precedence and associativity
+		{`x == a + b * c`, `(x == (a + (b * c)))`},
+		{`x == a * b + c`, `(x == ((a * b) + c))`},
+		{`x == a - b - c`, `(x == ((a - b) - c))`},
+		{`x == a / b * c`, `(x == ((a / b) * c))`},
+		{`x == -a * b`, `(x == ((-a) * b))`},
+		{`x == -a[i]`, `(x == (-a[i]))`},
+		{`x == (a + b) * c`, `(x == ((a + b) * c))`},
+		{`x == (n) - 1`, `(x == (n - 1))`},
+		{`x == a + b << 1`, `(x == ((a + b) << 1))`},
+		{`x == (a | b & c)`, `(x == (a | (b & c)))`},
+		{`x == a[i + 1] - a[i]`, `(x == (a[(i + 1)] - a[i]))`},
+		{`x == len(a) - 1`, `(x == (len(a) - 1))`},
+		// relational chains
+		{`0 <= i < n`, `((0 <= i) && (i < n))`},
+		{`0 <= i <= j < n`, `(((0 <= i) && (i <= j)) && (j < n))`},
+		// predicate-level precedence
+		{`a < b && c < d`, `((a < b) && (c < d))`},
+		{`p(x) || q(x) && r(x)`, `(p(x) || (q(x) && r(x)))`},
+		{`!p(x) && q(x)`, `((!p(x)) && q(x))`},
+		{`p(x) ==> q(x) ==> r(x)`, `(p(x) ==> (q(x) ==> r(x)))`},
+		{`p(x) && q(x) ==> r(x) || s(x)`, `((p(x) && q(x)) ==> (r(x) || s(x)))`},
+		{`p(x) ^^ q(x) || r(x)`, `((p(x) ^^ q(x)) || r(x))`},
+		{`flag && !done`, `(flag && (!done))`},
+		{`\forall integer k; 0 <= k < n ==> a[k] <= a[k + 1]`,
+			`(\forall integer k; (((0 <= k) && (k < n)) ==> (a[k] <= a[(k + 1)])))`},
+		{`\forall integer k, l; 0 <= k <= l < n ==> a[k] <= a[l]`,
+			`(\forall integer k, integer l; ((((0 <= k) && (k <= l)) && (l < n)) ==> (a[k] <= a[l])))`},
+		{`\result == (x >= 0 ? x : -x)`, `(\result == ((x >= 0) ? x : (-x)))`},
+		{`\result == ((x >= 0) ? x : -x)`, `(\result == ((x >= 0) ? x : (-x)))`},
+		{`\result == \old(x) + 1`, `(\result == (\old(x) + 1))`},
+	}
+	for _, tc := range cases {
+		got := specir.Format(parseRequires(t, tc.in))
+		if got != tc.want {
+			t.Errorf("%s\n  got:  %s\n  want: %s", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestNamedPredicates(t *testing.T) {
+	cases := []struct{ in, label, want string }{
+		{`bound: 0 <= i < n`, "bound", `((0 <= i) && (i < n))`},
+		// the label must not be attached to the first term
+		{`bound: 0 <= x`, "bound", `(0 <= x)`},
+		{`permuted: permutation(\old(a), a)`, "permuted", `permutation(\old(a), a)`},
+		{`sorted: \forall integer k; 0 <= k < n ==> a[k] <= a[k + 1]`, "sorted",
+			`(\forall integer k; (((0 <= k) && (k < n)) ==> (a[k] <= a[(k + 1)])))`},
+	}
+	for _, tc := range cases {
+		text := "/*@ requires " + tc.in + "; */"
+		block := RawSpecBlock{Text: text, End: specir.Position{Offset: len(text)}}
+		t.Chdir(t.TempDir())
+		spec, _ := BuildSpecModule([]RawSpecBlock{block})
+		np := spec.FuncContracts[0].Requires[0]
+		if np.Label != tc.label || specir.Format(np.Expr) != tc.want {
+			t.Errorf("%s\n  got:  %q %s\n  want: %q %s", tc.in, np.Label, specir.Format(np.Expr), tc.label, tc.want)
+		}
+	}
+}

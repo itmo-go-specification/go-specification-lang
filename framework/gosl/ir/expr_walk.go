@@ -13,6 +13,9 @@ func Walk(expr Expr, visitor Visitor) {
 	case *ExprBinary:
 		Walk(e.Left, visitor)
 		Walk(e.Right, visitor)
+	case *ExprIndex:
+		Walk(e.Base, visitor)
+		Walk(e.Index, visitor)
 	case *ExprCall:
 		for _, arg := range e.Args {
 			Walk(arg, visitor)

@@ -12,7 +12,7 @@ import (
 //   {"kind":"binary", ...}
 //
 // Kinds:
-//   "literal", "var", "unary", "binary", "call", "cond", "result", "old"
+//   "literal", "var", "unary", "binary", "index", "call", "cond", "result", "old", "quantifier"
 
 // -----------------------------
 // Expr (polymorphic) JSON codec
@@ -30,6 +30,7 @@ type exprJSON struct {
 	Int     int64       `json:"int,omitempty"`
 	Real    float64     `json:"real,omitempty"`
 	Str     string      `json:"str,omitempty"`
+	Float   float64     `json:"float,omitempty"`
 
 	// Var / Call
 	Name string `json:"name,omitempty"`
@@ -52,6 +53,13 @@ type exprJSON struct {
 	// Old
 	Inner *exprJSON `json:"inner,omitempty"`
 
+	// Index
+	Base  *exprJSON `json:"base,omitempty"`
+	Index *exprJSON `json:"index,omitempty"`
+
+	// Result
+	ResultIndex int `json:"resultIndex,omitempty"`
+
 	// Quantifier
 	QuantifierKind QuantifierKind `json:"quantifierKind,omitempty"`
 	Vars           []BoundVar     `json:"vars,omitempty"`
@@ -72,6 +80,7 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Int:     t.Int,
 			Real:    t.Real,
 			Str:     t.Str,
+			Float:   t.Float,
 		}, nil
 	case *ExprVar:
 		return &exprJSON{
@@ -105,6 +114,21 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			BinaryOp: t.Op,
 			Left:     l,
 			Right:    r,
+		}, nil
+	case *ExprIndex:
+		base, err := marshalExpr(t.Base)
+		if err != nil {
+			return nil, err
+		}
+		idx, err := marshalExpr(t.Index)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{
+			Kind:  "index",
+			Span:  t.GetSpan(),
+			Base:  base,
+			Index: idx,
 		}, nil
 	case *ExprCall:
 		args := make([]*exprJSON, 0, len(t.Args))
@@ -143,8 +167,9 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 		}, nil
 	case *ExprResult:
 		return &exprJSON{
-			Kind: "result",
-			Span: t.GetSpan(),
+			Kind:        "result",
+			Span:        t.GetSpan(),
+			ResultIndex: t.Index,
 		}, nil
 	case *ExprOld:
 		in, err := marshalExpr(t.Inner)
@@ -186,6 +211,7 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			Int:      j.Int,
 			Real:     j.Real,
 			Str:      j.Str,
+			Float:    j.Float,
 		}, nil
 	case "var":
 		return &ExprVar{
@@ -216,6 +242,20 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			Op:       j.BinaryOp,
 			Left:     l,
 			Right:    r,
+		}, nil
+	case "index":
+		base, err := unmarshalExpr(j.Base)
+		if err != nil {
+			return nil, err
+		}
+		idx, err := unmarshalExpr(j.Index)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprIndex{
+			BaseExpr: BaseExpr{Span: j.Span},
+			Base:     base,
+			Index:    idx,
 		}, nil
 	case "call":
 		args := make([]Expr, 0, len(j.Args))
@@ -253,6 +293,7 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 	case "result":
 		return &ExprResult{
 			BaseExpr: BaseExpr{Span: j.Span},
+			Index:    j.ResultIndex,
 		}, nil
 	case "old":
 		in, err := unmarshalExpr(j.Inner)

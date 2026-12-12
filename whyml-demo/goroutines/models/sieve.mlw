@@ -1,0 +1,83 @@
+module Sieve
+  use int.Int
+  use map.Map
+  use number.Prime
+  use number.Divisibility
+  use channel.History
+  use progress.Progress
+  use primes.Primes
+  use pipeline.Filter
+  use pipeline.Pipeline
+
+  type state = { candidate: int; chain: pipe; output: channel }
+
+  predicate complete (q: channel) (n: int) =
+    0 <= q.cursor /\ ordered q /\
+    forall x. mem x q <-> prime x /\ x < n
+
+  predicate running (s: state) =
+    2 <= s.candidate /\ complete s.output s.candidate /\
+    valid s.chain 2 s.candidate 1 (s.output.cursor+1) /\
+    (input s.chain).cursor = s.candidate - 2 /\
+    (forall i. 0 <= i < (input s.chain).cursor -> (input s.chain).data[i] = i+2)
+
+  let ghost boot () : state
+    ensures { running result /\ result.output.cursor = 0 /\ result.candidate = 2 }
+  = empty 2;
+    {candidate = 2; chain = Tip; output = make ()}
+
+  let lemma publish (q: channel) (n: int)
+    requires { complete q n /\ prime n }
+    ensures { complete (enqueue q n) (n+1) }
+  = assert { forall y. mem y q -> y < n }
+
+  let function generate (r: run) (n: int) : process = start r 0 (Put 1 n)
+
+  let ghost forward (r: run) (s: state) : state
+    requires { running s }
+    ensures { running result /\ result.candidate = s.candidate+1 }
+    ensures { if prime s.candidate then result.output = enqueue s.output s.candidate
+              else result.output = s.output }
+  = let n = s.candidate in
+    let g = generate r n in
+    assert { ready (link r 1 0 1) g (listening r 1) /\ clear 2 n };
+    let t,q = pump r s.chain 2 n 1 s.output g in
+    if pure { prime n } then publish s.output n;
+    assert { complete q (n+1) };
+    {candidate = n+1; chain = t; output = q}
+
+  let ghost next (r: run) (s: state) : state
+    requires { running s }
+    ensures { running result /\ result.candidate > s.candidate }
+    ensures { result.output.cursor = s.output.cursor + 1 /\ prefix s.output result.output }
+    ensures { mem_add (last result.output) s.output result.output }
+    ensures { mem (last result.output) (input result.chain) }
+    ensures { last result.output = result.candidate-1 /\ prime (last result.output) }
+  = let bound = larger (s.candidate-1) in
+    let ref a = s in
+    while a.output.cursor = s.output.cursor do
+      invariant { running a /\ s.candidate <= a.candidate <= bound+1 }
+      invariant { a.output = s.output /\ a.candidate <= bound \/
+                  a.output = enqueue s.output (a.candidate-1) /\ prime (a.candidate-1)
+                  /\ a.candidate > s.candidate }
+      variant { bound+1 - a.candidate }
+      let n = a.candidate in
+      a <- forward r a;
+      assert { decreases (a.output.cursor > s.output.cursor) (bound-n) (bound-a.candidate) }
+    done;
+    a
+
+  let ghost main (r: run) (count: int) : channel
+    requires { 0 <= count }
+    ensures { result.cursor = count /\ ordered result }
+    ensures { forall i. 0 <= i < count -> prime result.data[i] }
+    ensures { count > 0 -> forall x. mem x result <-> prime x /\ x <= last result }
+  = let ref s = boot () in
+    while s.output.cursor < count do
+      invariant { running s /\ s.output.cursor <= count }
+      invariant { s.output.cursor > 0 -> last s.output = s.candidate-1 }
+      variant { count - s.output.cursor }
+      s <- next r s
+    done;
+    s.output
+end

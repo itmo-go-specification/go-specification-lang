@@ -1,5 +1,6 @@
 package success
 
+// Abs returns the absolute value of x.
 /*@
   ensures nonneg: \result >= 0;
   ensures value: \result == x || \result == -x;
@@ -21,6 +22,7 @@ func DivMod(a, b int) (int, int) {
 	return a / b, a % b
 }
 
+// Max3 returns the largest of a, b and c.
 /*@
   ensures lower: \result >= a && \result >= b && \result >= c;
   ensures choice: \result == a || \result == b || \result == c;
@@ -145,6 +147,7 @@ func IncTwice(a []int) int {
 	return bump(a) + bump(a) - bump0(a)
 }
 
+// bump increments a[0] and returns its new value.
 /*@
   requires len(a) >= 1;
   ensures a[0] == \old(a[0]) + 1;
@@ -156,6 +159,7 @@ func bump(a []int) int {
 	return a[0]
 }
 
+// bump0 returns the first element of a.
 /*@
   requires len(a) >= 1;
   ensures \result == a[0];

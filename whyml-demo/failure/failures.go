@@ -70,6 +70,7 @@ func Order(a []int) int {
 	return bump(a) - bump(a)
 }
 
+// bump increments a[0] and returns its new value.
 /*@
   requires len(a) >= 1;
   ensures a[0] == \old(a[0]) + 1;

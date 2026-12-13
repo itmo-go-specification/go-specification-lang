@@ -1,5 +1,6 @@
 package strings
 
+// IsPalindrome returns 1 if the bytes of s read the same in both directions and 0 otherwise.
 /*@
 requires \true;
 ensures (ok == 1) || (ok == 0);

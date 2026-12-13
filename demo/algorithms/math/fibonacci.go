@@ -1,5 +1,6 @@
 package math
 
+// Fibonacci computes the nth Fibonacci number recursively.
 /*@
 requires n >= 0;
 ensures res >= 0;
@@ -12,6 +13,7 @@ func Fibonacci(n int) (res int) {
 	return Fibonacci(n-1) + Fibonacci(n-2)
 }
 
+// FibonacciIterative computes the nth Fibonacci number in a loop.
 /*@
 requires n >= 0;
 ensures res >= 0;

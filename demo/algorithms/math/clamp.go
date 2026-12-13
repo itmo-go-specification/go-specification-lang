@@ -1,5 +1,6 @@
 package math
 
+// Clamp limits x to the inclusive range [lo, hi].
 /*@
 requires lo <= hi;
 ensures res >= lo;

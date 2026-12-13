@@ -1,5 +1,6 @@
 package strings
 
+// Hamming counts the byte positions where a and b differ.
 /*@
 requires len(a) == len(b);
 ensures res >= 0;

@@ -1,0 +1,121 @@
+name: WhyML verification
+
+on:
+  push:
+    paths:
+      - 'framework/plugin/whyml/**/*.go'
+      - 'framework/why3/**/*.go'
+      - 'framework/cli/*.go'
+      - 'framework/plugin/*.go'
+      - 'framework/framework.go'
+      - 'framework/data/*.go'
+      - 'framework/parser/*.go'
+      - 'framework/codegen/*.go'
+      - 'framework/errors/**/*.go'
+      - 'framework/gosl/**/*.go'
+      - 'framework/gosl/front/grammar/**'
+      - 'framework/Makefile'
+      - 'framework/go.mod'
+      - 'framework/go.sum'
+      - 'whyml/Makefile'
+      - 'whyml/go.mod'
+      - 'whyml/go.sum'
+      - 'whyml/goroutines/Makefile'
+      - 'whyml/goroutines/**/*.go'
+      - 'whyml/goroutines/**/*.mlw'
+      - 'whyml-demo/go.mod'
+      - 'whyml-demo/go.sum'
+      - 'whyml-demo/**/*.go'
+      - 'whyml-demo/**/*.mlw'
+      - 'go.work'
+      - 'go.work.sum'
+      - '.github/workflows/whyml.yaml'
+  pull_request:
+    paths:
+      - 'framework/plugin/whyml/**/*.go'
+      - 'framework/why3/**/*.go'
+      - 'framework/cli/*.go'
+      - 'framework/plugin/*.go'
+      - 'framework/framework.go'
+      - 'framework/data/*.go'
+      - 'framework/parser/*.go'
+      - 'framework/codegen/*.go'
+      - 'framework/errors/**/*.go'
+      - 'framework/gosl/**/*.go'
+      - 'framework/gosl/front/grammar/**'
+      - 'framework/Makefile'
+      - 'framework/go.mod'
+      - 'framework/go.sum'
+      - 'whyml/Makefile'
+      - 'whyml/go.mod'
+      - 'whyml/go.sum'
+      - 'whyml/goroutines/Makefile'
+      - 'whyml/goroutines/**/*.go'
+      - 'whyml/goroutines/**/*.mlw'
+      - 'whyml-demo/go.mod'
+      - 'whyml-demo/go.sum'
+      - 'whyml-demo/**/*.go'
+      - 'whyml-demo/**/*.mlw'
+      - 'go.work'
+      - 'go.work.sum'
+      - '.github/workflows/whyml.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 35
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      OPAMROOT: /opt/gpma-opam
+      WHY3_VERSION: '1.9.0'
+      ALT_ERGO_VERSION: '2.6.5'
+    steps:
+      - name: Install Go, ANTLR runtime dependencies and provers
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl unzip rsync zstd \
+            build-essential pkg-config libgmp-dev zlib1g-dev ocaml opam \
+            golang-go default-jre-headless z3 cvc5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Identify the OCaml toolchain
+        id: versions
+        run: echo "abi=$(ocamlc -version)-$(opam --version)" >> "$GITHUB_OUTPUT"
+      - name: Restore OPAM switch
+        id: opam-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OPAMROOT }}
+          key: gpma-opam-v1-ubuntu26.04-${{ runner.arch }}-${{ steps.versions.outputs.abi }}-why3-${{ env.WHY3_VERSION }}-alt-ergo-${{ env.ALT_ERGO_VERSION }}
+      - name: Install Why3 and Alt-Ergo in the disposable container
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: |
+          opam init --bare --no-setup --disable-sandboxing -y
+          opam switch create whyml ocaml-system -y
+          opam install --switch=whyml -y --jobs=3 "why3.$WHY3_VERSION" "alt-ergo.$ALT_ERGO_VERSION"
+      - name: Verify the core, examples and generated protocols
+        shell: bash
+        run: |
+          eval "$(opam env --switch=whyml --set-switch)"
+          why3 --version
+          alt-ergo --version
+          export WHY3CONFIG="$PWD/whyml/goroutines/.why3.conf"
+          make -C whyml detect
+          make -C whyml report
+          make -C framework build
+          framework/build/framework package -p whyml whyml-demo/goroutines/examples build/protocols
+          go -C framework test -count=1 -race ./why3 ./plugin/whyml ./cli
+          go -C framework vet ./why3 ./plugin/whyml ./cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whyml-proofs
+          if-no-files-found: error
+          path: |
+            whyml/goroutines/reports/verification-report.md
+            build/protocols/*.mlw

@@ -69,3 +69,10 @@ type ConfigurablePlugin struct{}
 func (cp *ConfigurablePlugin) Configure(params map[string]interface{}) error {
 	return nil
 }
+
+// PackagePlugin optionally processes the active sources of one Go package
+// together. File-oriented plugins do not need to implement this interface.
+type PackagePlugin interface {
+	Plugin
+	ProcessPackage(dir, outputDir string) *PluginResult
+}

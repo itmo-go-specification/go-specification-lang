@@ -25,3 +25,4 @@ debug.gobra
 /whyml/**/.local.mk
 /whyml/**/.why3.conf*
 /whyml/**/__pycache__/
+**/whyml-out/

@@ -4,6 +4,7 @@ func source(x int, out chan<- int) {
 	out <- x
 }
 
+/*@ ensures \result == x; */
 func Simple(x int) int {
 	c := make(chan int)
 	go source(x, c)
@@ -78,6 +79,7 @@ func adder(x, y <-chan int, result chan<- int) {
 	v <- a + b
 }
 
+/*@ ensures \result == a + b; */
 func Summer(a, b int) int {
 	x, y, z := make(chan int), make(chan int), make(chan int)
 	go summer(x, y, z)
@@ -86,10 +88,29 @@ func Summer(a, b int) int {
 	return <-z
 }
 
+/*@ ensures \result == a + b; */
 func Adder(a, b int) int {
 	x, y, z := make(chan int), make(chan int), make(chan int)
 	go adder(x, y, z)
 	x <- a
 	y <- b
 	return <-z
+}
+
+// Finite clients expose both positions to the automatic protocol translator.
+/*@ ensures \result_0 == a && \result_1 == b; */
+func EchoPair(a, b int) (int, int) {
+	in, out := make(chan int), make(chan int)
+	go echo(in, out, 2)
+	in <- a
+	first := <-out
+	in <- b
+	return first, <-out
+}
+
+/*@ ensures \result_0 == 0 && \result_1 == 1; */
+func ConsumePair() (int, int) {
+	c := make(chan int)
+	go produce(2, c)
+	return <-c, <-c
 }

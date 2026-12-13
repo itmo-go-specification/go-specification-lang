@@ -27,6 +27,12 @@ func TestStreams(t *testing.T) {
 						t.Fatalf("Simple(%d) = %d", x, got)
 					}
 				}
+				if a, b := examples.EchoPair(round, -1); a != round || b != -1 {
+					t.Fatalf("echo pair %d %d", a, b)
+				}
+				if a, b := examples.ConsumePair(); a != 0 || b != 1 {
+					t.Fatalf("consume pair %d %d", a, b)
+				}
 				if got := examples.Echo(xs); !slices.Equal(got, xs) || len(examples.Echo(nil)) != 0 {
 					t.Fatalf("echo %v", got)
 				}

@@ -139,6 +139,17 @@ type ExprConditional struct {
 
 func (*ExprConditional) exprNode() {}
 
+// ExprLet binds Name to Value only within Body.
+type ExprLet struct {
+	BaseExpr
+	Name        string
+	Value       Expr
+	Body        Expr
+	IsPredicate bool
+}
+
+func (*ExprLet) exprNode() {}
+
 // ExprSet is a finite set literal such as {1, 2, 3} or \empty.
 type ExprSet struct {
 	BaseExpr

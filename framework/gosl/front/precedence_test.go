@@ -42,6 +42,8 @@ func TestExpressionPrecedence(t *testing.T) {
 		{`0 <= i < n`, `((0 <= i) && (i < n))`},
 		{`0 <= i <= j < n`, `(((0 <= i) && (i <= j)) && (j < n))`},
 		// predicate-level precedence
+		{`\let n = 2; n > 0 && n < 3`, `(\let n = 2; ((n > 0) && (n < 3)))`},
+		{`(\let n = 2; n + 1) == 3`, `((\let n = 2; (n + 1)) == 3)`},
 		{`a < b && c < d`, `((a < b) && (c < d))`},
 		{`p(x) || q(x) && r(x)`, `(p(x) || (q(x) && r(x)))`},
 		{`!p(x) && q(x)`, `((!p(x)) && q(x))`},

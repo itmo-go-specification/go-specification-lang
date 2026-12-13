@@ -411,6 +411,26 @@ func (b *ACSLBuilder) VisitTernary_condition_term_pred(ctx *acsl.Ternary_conditi
 	}
 }
 
+func (b *ACSLBuilder) VisitLocal_binding_pred(ctx *acsl.Local_binding_predContext) interface{} {
+	let := ctx.Let_pred()
+	return &specir.ExprLet{
+		BaseExpr:    specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Name:        let.Id().GetText(),
+		Value:       b.predToExpr(let.Pred(0)),
+		Body:        b.predToExpr(let.Pred(1)),
+		IsPredicate: true,
+	}
+}
+
+func (b *ACSLBuilder) VisitLocal_binding_term(ctx *acsl.Local_binding_termContext) interface{} {
+	return &specir.ExprLet{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Name:     ctx.Id().GetText(),
+		Value:    b.termToExpr(ctx.Term(0)),
+		Body:     b.termToExpr(ctx.Term(1)),
+	}
+}
+
 // a boolean term used as a predicate
 func (b *ACSLBuilder) VisitTerm_pred(ctx *acsl.Term_predContext) interface{} {
 	log.Debug("VisitTerm_pred text:", ctx.GetText())

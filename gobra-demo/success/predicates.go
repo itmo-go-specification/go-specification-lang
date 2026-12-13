@@ -6,8 +6,8 @@ predicate positive(x integer) = x > 0;
 predicate non_negative(x integer) = x >= 0;
 */
 
-/*
-@
+// Inc returns n plus one.
+/*@
 requires non_negative(n);
 ensures positive(res);
 */

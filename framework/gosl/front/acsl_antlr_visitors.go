@@ -2,7 +2,6 @@ package front
 
 import (
 	acsl "gpma/framework/gosl/front/generated/grammar/acsl"
-	grammar "gpma/framework/gosl/front/generated/grammar/acsl"
 	specir "gpma/framework/gosl/ir"
 	"strconv"
 	"strings"
@@ -65,24 +64,24 @@ func (b *ACSLBuilder) parseNamedPred(p acsl.IPredContext) specir.NamedPredicate 
 
 // assigns_clause -> LocationSet
 func (b *ACSLBuilder) VisitAssigns_clause(ctx *acsl.Assigns_clauseContext) interface{} {
-	log.Debug("VisitAssigns_clause text:", ctx.GetText())
 	if ctx == nil {
-		return specir.LocationSet{Kind: specir.LocSetNothing}
+		return specir.LocationSet{}
 	}
+	log.Debug("VisitAssigns_clause text:", ctx.GetText())
 	txt := ctx.GetText()
 
 	// \nothing
 	if strings.Contains(txt, `\nothing`) {
-		return specir.LocationSet{Kind: specir.LocSetNothing}
+		return specir.LocationSet{Kind: specir.LocSetNothing, Specified: true}
 	}
 
 	// collecting identifiers. TODO
 	vars := collectIdentifiers(ctx)
 	if len(vars) == 0 {
 		// fallback
-		return specir.LocationSet{Kind: specir.LocSetVars, Vars: []string{txt}}
+		return specir.LocationSet{Kind: specir.LocSetVars, Specified: true, Vars: []string{txt}}
 	}
-	return specir.LocationSet{Kind: specir.LocSetVars, Vars: unique(vars)}
+	return specir.LocationSet{Kind: specir.LocSetVars, Specified: true, Vars: unique(vars)}
 }
 
 // subtree walk and collecting Identifier tokens TODO
@@ -100,9 +99,7 @@ func collectIdentifiers(t antlr.Tree) []string {
 			}
 		}
 		for i := 0; i < n.GetChildCount(); i++ {
-			if c, ok := n.GetChild(i).(antlr.Tree); ok {
-				walk(c)
-			}
+			walk(n.GetChild(i))
 		}
 	}
 	walk(t)
@@ -164,6 +161,14 @@ func (b *ACSLBuilder) VisitLogical_false_pred(ctx *acsl.Logical_false_predContex
 		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
 		Kind:     specir.LitBool,
 		Bool:     false,
+	}
+}
+
+func (b *ACSLBuilder) VisitVariable_pred(ctx *acsl.Variable_predContext) interface{} {
+	name, _ := polyIDName(ctx.Poly_id())
+	return &specir.ExprVar{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Name:     name,
 	}
 }
 
@@ -254,6 +259,16 @@ func relOpToBinary(s string) specir.BinaryOp {
 		return specir.OpXor
 	case "==>":
 		return specir.OpImplies
+	case "&":
+		return specir.OpBitAnd
+	case "|":
+		return specir.OpBitOr
+	case "^":
+		return specir.OpBitXor
+	case "<<":
+		return specir.OpShl
+	case ">>":
+		return specir.OpShr
 	default:
 		log.Warnf("relOpToBinary: unknown operator %q, defaulting to OpEq", s)
 		return specir.OpEq
@@ -284,6 +299,34 @@ func (b *ACSLBuilder) VisitDisjunction_pred(ctx *acsl.Disjunction_predContext) i
 	return &specir.ExprBinary{
 		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
 		Op:       specir.OpOr,
+		Left:     b.predToExpr(ps[0]),
+		Right:    b.predToExpr(ps[1]),
+	}
+}
+
+// pred ^^ pred
+func (b *ACSLBuilder) VisitExclusive_or_pred(ctx *acsl.Exclusive_or_predContext) interface{} {
+	log.Debug("VisitExclusive_or_pred text:", ctx.GetText())
+	ps := ctx.AllPred()
+	if len(ps) < 2 {
+		return b.predToExpr(ctx.Pred(0))
+	}
+	return &specir.ExprBinary{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Op:       specir.OpXor,
+		Left:     b.predToExpr(ps[0]),
+		Right:    b.predToExpr(ps[1]),
+	}
+}
+
+func (b *ACSLBuilder) VisitPredicate_comparison_pred(ctx *acsl.Predicate_comparison_predContext) interface{} {
+	ps := ctx.AllPred()
+	if len(ps) < 2 {
+		return b.predToExpr(ctx.Pred(0))
+	}
+	return &specir.ExprBinary{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Op:       relOpToBinary(ctx.GetOp().GetText()),
 		Left:     b.predToExpr(ps[0]),
 		Right:    b.predToExpr(ps[1]),
 	}
@@ -353,6 +396,27 @@ func (b *ACSLBuilder) VisitTernary_condition_pred(ctx *acsl.Ternary_condition_pr
 	}
 }
 
+// pred: term ? p1 : p2
+func (b *ACSLBuilder) VisitTernary_condition_term_pred(ctx *acsl.Ternary_condition_term_predContext) interface{} {
+	log.Debug("VisitTernary_condition_term_pred text:", ctx.GetText())
+	ps := ctx.AllPred()
+	if len(ps) != 2 {
+		return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Name: ctx.GetText()}
+	}
+	return &specir.ExprConditional{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Cond:     b.termToExpr(ctx.Term()),
+		Then:     b.predToExpr(ps[0]),
+		Else:     b.predToExpr(ps[1]),
+	}
+}
+
+// a boolean term used as a predicate
+func (b *ACSLBuilder) VisitTerm_pred(ctx *acsl.Term_predContext) interface{} {
+	log.Debug("VisitTerm_pred text:", ctx.GetText())
+	return b.termToExpr(ctx.Term())
+}
+
 // \old(pred)
 func (b *ACSLBuilder) VisitOld_pred(ctx *acsl.Old_predContext) interface{} {
 	log.Debug("VisitOld_pred text:", ctx.GetText())
@@ -375,10 +439,101 @@ func (b *ACSLBuilder) termToExpr(t acsl.ITermContext) specir.Expr {
 	return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: b.blockSpan(t)}, Name: t.GetText()}
 }
 
+func (b *ACSLBuilder) tsetToExpr(set acsl.ITsetContext) specir.Expr {
+	if set == nil {
+		return nil
+	}
+	if expr, ok := b.Visit(set).(specir.Expr); ok {
+		return expr
+	}
+	return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: b.blockSpan(set)}, Name: set.GetText()}
+}
+
+func (b *ACSLBuilder) VisitTset_term(ctx *acsl.Tset_termContext) interface{} {
+	return b.termToExpr(ctx.Term())
+}
+
+func (b *ACSLBuilder) VisitTset_empty(ctx *acsl.Tset_emptyContext) interface{} {
+	return &specir.ExprSet{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}}
+}
+
+func (b *ACSLBuilder) VisitTset_set(ctx *acsl.Tset_setContext) interface{} {
+	elements := make([]specir.Expr, 0, len(ctx.AllTset()))
+	for _, element := range ctx.AllTset() {
+		elements = append(elements, b.tsetToExpr(element))
+	}
+	return &specir.ExprSet{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Elements: elements,
+	}
+}
+
+func (b *ACSLBuilder) VisitSet_membership_pred(ctx *acsl.Set_membership_predContext) interface{} {
+	return &specir.ExprSetMembership{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Element:  b.termToExpr(ctx.Term()),
+		Set:      b.tsetToExpr(ctx.Tset()),
+	}
+}
+
+func (b *ACSLBuilder) VisitSet_inclusion_pred(ctx *acsl.Set_inclusion_predContext) interface{} {
+	sets := ctx.AllTset()
+	if len(sets) != 2 {
+		return nil
+	}
+	return &specir.ExprSetSubset{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Left:     b.tsetToExpr(sets[0]),
+		Right:    b.tsetToExpr(sets[1]),
+	}
+}
+
 func (b *ACSLBuilder) VisitInternal_term(ctx *acsl.Internal_termContext) interface{} {
 	log.Debug("VisitInternal_term text:", ctx.GetText())
 	// "id" / literal / ...
 	return b.VisitChildren(ctx)
+}
+
+func (b *ACSLBuilder) VisitVariable_term(ctx *acsl.Variable_termContext) interface{} {
+	log.Debug("VisitVariable_term text:", ctx.GetText())
+	return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Name: ctx.GetText()}
+}
+
+func (b *ACSLBuilder) VisitParentheses_term(ctx *acsl.Parentheses_termContext) interface{} {
+	log.Debug("VisitParentheses_term text:", ctx.GetText())
+	return b.termToExpr(ctx.Term())
+}
+
+// a[i]
+func (b *ACSLBuilder) VisitArray_access_term(ctx *acsl.Array_access_termContext) interface{} {
+	log.Debug("VisitArray_access_term text:", ctx.GetText())
+	return &specir.ExprIndex{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Base:     b.termToExpr(ctx.Term(0)),
+		Index:    b.termToExpr(ctx.Term(1)),
+	}
+}
+
+// term: t ? t1 : t2
+func (b *ACSLBuilder) VisitTernary_cond_term(ctx *acsl.Ternary_cond_termContext) interface{} {
+	log.Debug("VisitTernary_cond_term text:", ctx.GetText())
+	return &specir.ExprConditional{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Cond:     b.termToExpr(ctx.Term(0)),
+		Then:     b.termToExpr(ctx.Term(1)),
+		Else:     b.termToExpr(ctx.Term(2)),
+	}
+}
+
+// term: (pred) ? t1 : t2
+func (b *ACSLBuilder) VisitPred_cond_term(ctx *acsl.Pred_cond_termContext) interface{} {
+	log.Debug("VisitPred_cond_term text:", ctx.GetText())
+	return &specir.ExprConditional{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Cond:     b.predToExpr(ctx.Pred()),
+		Then:     b.termToExpr(ctx.Term(0)),
+		Else:     b.termToExpr(ctx.Term(1)),
+	}
 }
 
 func polyIDName(poly acsl.IPoly_idContext) (string, bool) {
@@ -441,6 +596,24 @@ func (b *ACSLBuilder) VisitOld_term(ctx *acsl.Old_termContext) interface{} {
 	}
 }
 
+func (b *ACSLBuilder) VisitAt_term(ctx *acsl.At_termContext) interface{} {
+	inner := b.termToExpr(ctx.Term())
+	switch ctx.Label_id().GetText() {
+	case "Here":
+		return inner
+	case "Pre":
+		return &specir.ExprOld{
+			BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+			Inner:    inner,
+		}
+	default:
+		return &specir.ExprVar{
+			BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+			Name:     ctx.GetText(),
+		}
+	}
+}
+
 func (b *ACSLBuilder) VisitResult_term(ctx *acsl.Result_termContext) interface{} {
 	log.Debug("VisitResult_term text:", ctx.GetText())
 	return &specir.ExprResult{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Index: 0}
@@ -457,6 +630,14 @@ func (b *ACSLBuilder) VisitResult_n_term(ctx *acsl.Result_n_termContext) interfa
 		}
 	}
 	return &specir.ExprResult{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Index: idx}
+}
+
+func (b *ACSLBuilder) VisitStructure_field_access_term(ctx *acsl.Structure_field_access_termContext) interface{} {
+	return &specir.ExprSelector{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Expr:     b.termToExpr(ctx.Term()),
+		Field:    ctx.Id().GetText(),
+	}
 }
 
 func (b *ACSLBuilder) VisitParentheses_pred(ctx *acsl.Parentheses_predContext) interface{} {
@@ -496,7 +677,7 @@ func (b *ACSLBuilder) VisitUnary_op_term(ctx *acsl.Unary_op_termContext) interfa
 	}
 }
 
-func (b *ACSLBuilder) VisitLiteral_term(ctx *grammar.Literal_termContext) interface{} {
+func (b *ACSLBuilder) VisitLiteral_term(ctx *acsl.Literal_termContext) interface{} {
 	if ctx == nil {
 		return nil
 	}
@@ -514,21 +695,21 @@ func (b *ACSLBuilder) VisitLiteral_term(ctx *grammar.Literal_termContext) interf
 
 	switch x := lit.(type) {
 
-	case *grammar.True_constantContext:
+	case *acsl.True_constantContext:
 		return &specir.ExprLiteral{
 			BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
 			Kind:     specir.LitBool,
 			Bool:     true,
 		}
 
-	case *grammar.False_constantContext:
+	case *acsl.False_constantContext:
 		return &specir.ExprLiteral{
 			BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
 			Kind:     specir.LitBool,
 			Bool:     false,
 		}
 
-	case *grammar.String_constantContext:
+	case *acsl.String_constantContext:
 		raw := ""
 		if s := x.String_(); s != nil {
 			raw = s.GetText()
@@ -548,7 +729,7 @@ func (b *ACSLBuilder) VisitLiteral_term(ctx *grammar.Literal_termContext) interf
 			Str:      unq,
 		}
 
-	case *grammar.Trivial_constantContext:
+	case *acsl.Trivial_constantContext:
 		// Constant()
 		raw := ""
 		if c := x.Constant(); c != nil {

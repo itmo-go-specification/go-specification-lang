@@ -12,7 +12,7 @@ import (
 //   {"kind":"binary", ...}
 //
 // Kinds:
-//   "literal", "var", "unary", "binary", "call", "cond", "result", "old"
+//   "literal", "var", "unary", "binary", "index", "call", "cond", "result", "old", "quantifier"
 
 // -----------------------------
 // Expr (polymorphic) JSON codec
@@ -30,6 +30,7 @@ type exprJSON struct {
 	Int     int64       `json:"int,omitempty"`
 	Real    float64     `json:"real,omitempty"`
 	Str     string      `json:"str,omitempty"`
+	Float   float64     `json:"float,omitempty"`
 
 	// Var / Call
 	Name string `json:"name,omitempty"`
@@ -52,6 +53,13 @@ type exprJSON struct {
 	// Old
 	Inner *exprJSON `json:"inner,omitempty"`
 
+	// Index
+	Base  *exprJSON `json:"base,omitempty"`
+	Index *exprJSON `json:"index,omitempty"`
+
+	// Result
+	ResultIndex int `json:"resultIndex,omitempty"`
+
 	// Quantifier
 	QuantifierKind QuantifierKind `json:"quantifierKind,omitempty"`
 	Vars           []BoundVar     `json:"vars,omitempty"`
@@ -72,6 +80,7 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Int:     t.Int,
 			Real:    t.Real,
 			Str:     t.Str,
+			Float:   t.Float,
 		}, nil
 	case *ExprVar:
 		return &exprJSON{
@@ -79,6 +88,12 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Span: t.GetSpan(),
 			Name: t.Name,
 		}, nil
+	case *ExprSelector:
+		base, err := marshalExpr(t.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "selector", Span: t.GetSpan(), Expr: base, Name: t.Field}, nil
 	case *ExprUnary:
 		inner, err := marshalExpr(t.Expr)
 		if err != nil {
@@ -105,6 +120,21 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			BinaryOp: t.Op,
 			Left:     l,
 			Right:    r,
+		}, nil
+	case *ExprIndex:
+		base, err := marshalExpr(t.Base)
+		if err != nil {
+			return nil, err
+		}
+		idx, err := marshalExpr(t.Index)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{
+			Kind:  "index",
+			Span:  t.GetSpan(),
+			Base:  base,
+			Index: idx,
 		}, nil
 	case *ExprCall:
 		args := make([]*exprJSON, 0, len(t.Args))
@@ -141,10 +171,41 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Then: th,
 			Else: el,
 		}, nil
+	case *ExprSet:
+		elements := make([]*exprJSON, 0, len(t.Elements))
+		for _, element := range t.Elements {
+			encoded, err := marshalExpr(element)
+			if err != nil {
+				return nil, err
+			}
+			elements = append(elements, encoded)
+		}
+		return &exprJSON{Kind: "set", Span: t.GetSpan(), Args: elements}, nil
+	case *ExprSetMembership:
+		element, err := marshalExpr(t.Element)
+		if err != nil {
+			return nil, err
+		}
+		set, err := marshalExpr(t.Set)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "membership", Span: t.GetSpan(), Left: element, Right: set}, nil
+	case *ExprSetSubset:
+		left, err := marshalExpr(t.Left)
+		if err != nil {
+			return nil, err
+		}
+		right, err := marshalExpr(t.Right)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "subset", Span: t.GetSpan(), Left: left, Right: right}, nil
 	case *ExprResult:
 		return &exprJSON{
-			Kind: "result",
-			Span: t.GetSpan(),
+			Kind:        "result",
+			Span:        t.GetSpan(),
+			ResultIndex: t.Index,
 		}, nil
 	case *ExprOld:
 		in, err := marshalExpr(t.Inner)
@@ -186,12 +247,19 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			Int:      j.Int,
 			Real:     j.Real,
 			Str:      j.Str,
+			Float:    j.Float,
 		}, nil
 	case "var":
 		return &ExprVar{
 			BaseExpr: BaseExpr{Span: j.Span},
 			Name:     j.Name,
 		}, nil
+	case "selector":
+		base, err := unmarshalExpr(j.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprSelector{BaseExpr: BaseExpr{Span: j.Span}, Expr: base, Field: j.Name}, nil
 	case "unary":
 		inner, err := unmarshalExpr(j.Expr)
 		if err != nil {
@@ -216,6 +284,20 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			Op:       j.BinaryOp,
 			Left:     l,
 			Right:    r,
+		}, nil
+	case "index":
+		base, err := unmarshalExpr(j.Base)
+		if err != nil {
+			return nil, err
+		}
+		idx, err := unmarshalExpr(j.Index)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprIndex{
+			BaseExpr: BaseExpr{Span: j.Span},
+			Base:     base,
+			Index:    idx,
 		}, nil
 	case "call":
 		args := make([]Expr, 0, len(j.Args))
@@ -250,9 +332,40 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			Then:     th,
 			Else:     el,
 		}, nil
+	case "set":
+		elements := make([]Expr, 0, len(j.Args))
+		for _, encoded := range j.Args {
+			element, err := unmarshalExpr(encoded)
+			if err != nil {
+				return nil, err
+			}
+			elements = append(elements, element)
+		}
+		return &ExprSet{BaseExpr: BaseExpr{Span: j.Span}, Elements: elements}, nil
+	case "membership":
+		element, err := unmarshalExpr(j.Left)
+		if err != nil {
+			return nil, err
+		}
+		set, err := unmarshalExpr(j.Right)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprSetMembership{BaseExpr: BaseExpr{Span: j.Span}, Element: element, Set: set}, nil
+	case "subset":
+		left, err := unmarshalExpr(j.Left)
+		if err != nil {
+			return nil, err
+		}
+		right, err := unmarshalExpr(j.Right)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprSetSubset{BaseExpr: BaseExpr{Span: j.Span}, Left: left, Right: right}, nil
 	case "result":
 		return &ExprResult{
 			BaseExpr: BaseExpr{Span: j.Span},
+			Index:    j.ResultIndex,
 		}, nil
 	case "old":
 		in, err := unmarshalExpr(j.Inner)
@@ -333,7 +446,7 @@ func (d LogicDecl) MarshalJSON() ([]byte, error) {
 		Params     []LogicParam  `json:"params,omitempty"`
 		ResultType TypeExpr      `json:"resultType"`
 		Body       *exprJSON     `json:"body,omitempty"`
-		ClauseKind ClauseKind    `json:"clauseKind,omitempty`
+		ClauseKind ClauseKind    `json:"clauseKind,omitempty"`
 		Span       Span          `json:"span,omitempty"`
 	}
 	return json.Marshal(alias{
@@ -383,6 +496,7 @@ func (c FuncContract) MarshalJSON() ([]byte, error) {
 		Span         Span             `json:"span,omitempty"`
 		Requires     []NamedPredicate `json:"requires,omitempty"`
 		Ensures      []NamedPredicate `json:"ensures,omitempty"`
+		Behaviors    []Behavior       `json:"behaviors,omitempty"`
 		Assigns      LocationSet      `json:"assigns"`
 	}
 	return json.Marshal(alias{
@@ -391,6 +505,7 @@ func (c FuncContract) MarshalJSON() ([]byte, error) {
 		Span:         c.Span,
 		Requires:     c.Requires,
 		Ensures:      c.Ensures,
+		Behaviors:    c.Behaviors,
 		Assigns:      c.Assigns,
 	})
 }
@@ -402,6 +517,7 @@ func (c *FuncContract) UnmarshalJSON(data []byte) error {
 		Span         Span             `json:"span,omitempty"`
 		Requires     []NamedPredicate `json:"requires,omitempty"`
 		Ensures      []NamedPredicate `json:"ensures,omitempty"`
+		Behaviors    []Behavior       `json:"behaviors,omitempty"`
 		Assigns      LocationSet      `json:"assigns"`
 	}
 	var a alias
@@ -413,6 +529,7 @@ func (c *FuncContract) UnmarshalJSON(data []byte) error {
 	c.Span = a.Span
 	c.Requires = a.Requires
 	c.Ensures = a.Ensures
+	c.Behaviors = a.Behaviors
 	c.Assigns = a.Assigns
 	return nil
 }

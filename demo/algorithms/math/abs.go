@@ -1,5 +1,6 @@
 package math
 
+// Abs returns the absolute value of x.
 /*@
 requires \true;
 ensures res >= 0;

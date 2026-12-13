@@ -1,5 +1,6 @@
 package dynamic
 
+// CoinChange returns the fewest coins needed to make amount, or -1 if impossible.
 /*@
 requires amount >= 0;
 ensures res >= 0;

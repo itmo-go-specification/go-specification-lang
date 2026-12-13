@@ -1,7 +1,7 @@
 package absdiff
 
-/*
-@
+// absDiff returns the absolute difference between a and b.
+/*@
 ensures \result >= 0;
 */
 func absDiff(a, b int) int {

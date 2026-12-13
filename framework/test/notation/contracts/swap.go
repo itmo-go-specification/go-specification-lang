@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// swap returns a and b in reverse order.
+/*@
 assigns a, b;
 ensures (a == \old(b)) && (b == \old(a));
 */

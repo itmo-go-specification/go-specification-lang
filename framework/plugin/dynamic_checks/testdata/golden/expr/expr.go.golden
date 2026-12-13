@@ -2,8 +2,8 @@ package labeled
 
 import checks "gpma/framework/plugin/dynamic_checks/check"
 
-/*
-@
+// AddOne returns x plus one.
+/*@
 requires x >= 0;
 ensures \result == x + 1;
 assigns \nothing;
@@ -11,15 +11,17 @@ assigns \nothing;
 func AddOne(x int) int {
 	checks.CheckAt(x >= 0, "../../../samples/projects/expr/expr.go", 10, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == x+1, "../../../samples/projects/expr/expr.go", 11, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == x+1, "../../../samples/projects/expr/expr.go", 11, "postcondition")
+	}()
 	{
 		__result_0 = x + 1
 		return __result_0
 	}
 }
 
-/*
-@
+// Diff subtracts a from b.
+/*@
 requires b > a;
 ensures \result == b - a;
 assigns \nothing;
@@ -27,15 +29,17 @@ assigns \nothing;
 func Diff(a, b int) int {
 	checks.CheckAt(b > a, "../../../samples/projects/expr/expr.go", 20, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == b-a, "../../../samples/projects/expr/expr.go", 21, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == b-a, "../../../samples/projects/expr/expr.go", 21, "postcondition")
+	}()
 	{
 		__result_0 = b - a
 		return __result_0
 	}
 }
 
-/*
-@
+// Double returns twice n.
+/*@
 requires n >= 0;
 ensures \result == n * 2;
 assigns \nothing;
@@ -43,15 +47,17 @@ assigns \nothing;
 func Double(n int) int {
 	checks.CheckAt(n >= 0, "../../../samples/projects/expr/expr.go", 30, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == n*2, "../../../samples/projects/expr/expr.go", 31, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == n*2, "../../../samples/projects/expr/expr.go", 31, "postcondition")
+	}()
 	{
 		__result_0 = n * 2
 		return __result_0
 	}
 }
 
-/*
-@
+// Divide returns the integer quotient of n divided by d.
+/*@
 requires d != 0;
 ensures \result == n / d;
 assigns \nothing;
@@ -59,15 +65,17 @@ assigns \nothing;
 func Divide(n, d int) int {
 	checks.CheckAt(d != 0, "../../../samples/projects/expr/expr.go", 40, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == n/d, "../../../samples/projects/expr/expr.go", 41, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == n/d, "../../../samples/projects/expr/expr.go", 41, "postcondition")
+	}()
 	{
 		__result_0 = n / d
 		return __result_0
 	}
 }
 
-/*
-@
+// Modulo returns the remainder of n divided by d.
+/*@
 requires d != 0;
 ensures \result == n % d;
 assigns \nothing;
@@ -75,15 +83,17 @@ assigns \nothing;
 func Modulo(n, d int) int {
 	checks.CheckAt(d != 0, "../../../samples/projects/expr/expr.go", 50, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == n%d, "../../../samples/projects/expr/expr.go", 51, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == n%d, "../../../samples/projects/expr/expr.go", 51, "postcondition")
+	}()
 	{
 		__result_0 = n % d
 		return __result_0
 	}
 }
 
-/*
-@
+// Abs returns the absolute value of x.
+/*@
 requires x >= 0;
 ensures \result >= 0;
 assigns \nothing;
@@ -91,7 +101,9 @@ assigns \nothing;
 func Abs(x int) int {
 	checks.CheckAt(x >= 0, "../../../samples/projects/expr/expr.go", 60, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 >= 0, "../../../samples/projects/expr/expr.go", 61, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 >= 0, "../../../samples/projects/expr/expr.go", 61, "postcondition")
+	}()
 	if x < 0 {
 		{
 			__result_0 = -x
@@ -104,8 +116,8 @@ func Abs(x int) int {
 	}
 }
 
-/*
-@
+// Identity returns x unchanged.
+/*@
 requires !(x == 0);
 ensures \result != 0;
 assigns \nothing;
@@ -113,15 +125,17 @@ assigns \nothing;
 func Identity(x int) int {
 	checks.CheckAt(!(x == 0), "../../../samples/projects/expr/expr.go", 73, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 != 0, "../../../samples/projects/expr/expr.go", 74, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 != 0, "../../../samples/projects/expr/expr.go", 74, "postcondition")
+	}()
 	{
 		__result_0 = x
 		return __result_0
 	}
 }
 
-/*
-@
+// Clamp limits x to the inclusive range [lo, hi].
+/*@
 requires lo <= hi;
 ensures \result >= lo;
 ensures \result <= hi;
@@ -130,8 +144,12 @@ assigns \nothing;
 func Clamp(x, lo, hi int) int {
 	checks.CheckAt(lo <= hi, "../../../samples/projects/expr/expr.go", 83, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 >= lo, "../../../samples/projects/expr/expr.go", 84, "postcondition")
-	defer checks.CheckAt(__result_0 <= hi, "../../../samples/projects/expr/expr.go", 85, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 >= lo, "../../../samples/projects/expr/expr.go", 84, "postcondition")
+	}()
+	defer func() {
+		checks.CheckAt(__result_0 <= hi, "../../../samples/projects/expr/expr.go", 85, "postcondition")
+	}()
 	if x < lo {
 		{
 			__result_0 = lo
@@ -150,8 +168,8 @@ func Clamp(x, lo, hi int) int {
 	}
 }
 
-/*
-@
+// Increment returns the successor of n.
+/*@
 requires n > 0;
 ensures \result == \old(n) + 1;
 assigns \nothing;
@@ -160,15 +178,17 @@ func Increment(n int) int {
 	checks.CheckAt(n > 0, "../../../samples/projects/expr/expr.go", 100, "precondition")
 	__old_1 := n
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == __old_1+1, "../../../samples/projects/expr/expr.go", 101, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == __old_1+1, "../../../samples/projects/expr/expr.go", 101, "postcondition")
+	}()
 	{
 		__result_0 = n + 1
 		return __result_0
 	}
 }
 
-/*
-@
+// FortyTwo returns the constant 42.
+/*@
 requires \true;
 ensures \result == 42;
 assigns \nothing;
@@ -176,15 +196,17 @@ assigns \nothing;
 func FortyTwo() int {
 	checks.CheckAt(true, "../../../samples/projects/expr/expr.go", 110, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == 42, "../../../samples/projects/expr/expr.go", 111, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == 42, "../../../samples/projects/expr/expr.go", 111, "postcondition")
+	}()
 	{
 		__result_0 = 42
 		return __result_0
 	}
 }
 
-/*
-@
+// TriangleNumber returns the sum of the integers from 1 through n.
+/*@
 requires n >= 0;
 ensures \result == n * (n + 1) / 2;
 assigns \nothing;
@@ -192,7 +214,9 @@ assigns \nothing;
 func TriangleNumber(n int) int {
 	checks.CheckAt(n >= 0, "../../../samples/projects/expr/expr.go", 120, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 == n*(n+1)/2, "../../../samples/projects/expr/expr.go", 121, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 == n*(n+1)/2, "../../../samples/projects/expr/expr.go", 121, "postcondition")
+	}()
 	{
 		__result_0 = n * (n + 1) / 2
 		return __result_0

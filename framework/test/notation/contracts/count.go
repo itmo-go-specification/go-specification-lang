@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// count counts occurrences of v in the first n elements of a.
+/*@
 assigns \nothing;
 ensures bound: 0 <= \result <= n;
 */
@@ -18,8 +18,8 @@ func count(a []int, n int, v int) int {
 	return counted
 }
 
-/*
-@
+// countPrefix counts occurrences of v in the first n elements of a.
+/*@
 requires 0 <= n;
 assigns \nothing;
 ensures bound: (0 <= \result) && (\result <= n);

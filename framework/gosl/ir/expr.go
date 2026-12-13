@@ -42,6 +42,15 @@ type ExprVar struct {
 
 func (*ExprVar) exprNode() {}
 
+// ExprSelector represents field selection (value.Field).
+type ExprSelector struct {
+	BaseExpr
+	Expr  Expr
+	Field string
+}
+
+func (*ExprSelector) exprNode() {}
+
 // UnaryOp - unary-op ::= + | - | !
 type UnaryOp int
 
@@ -80,7 +89,12 @@ const (
 	OpOr      // || 12
 	OpXor     // ^^ 13
 	OpImplies // ==> 14
-	// TODO: bitwise operation for go ???
+
+	OpBitAnd // & 15
+	OpBitOr  // | 16
+	OpBitXor // ^ 17
+	OpShl    // << 18
+	OpShr    // >> 19
 )
 
 type ExprBinary struct {
@@ -91,6 +105,16 @@ type ExprBinary struct {
 }
 
 func (*ExprBinary) exprNode() {}
+
+// ExprIndex - array/slice element access: a[i].
+// term ::= term [ term ]
+type ExprIndex struct {
+	BaseExpr
+	Base  Expr
+	Index Expr
+}
+
+func (*ExprIndex) exprNode() {}
 
 // ExprCall - Ex: call (Count(a, n, v)).
 // term ::= ident ( term (, term)* )   (* function application *)
@@ -114,6 +138,32 @@ type ExprConditional struct {
 }
 
 func (*ExprConditional) exprNode() {}
+
+// ExprSet is a finite set literal such as {1, 2, 3} or \empty.
+type ExprSet struct {
+	BaseExpr
+	Elements []Expr
+}
+
+func (*ExprSet) exprNode() {}
+
+// ExprSetMembership represents element \in set.
+type ExprSetMembership struct {
+	BaseExpr
+	Element Expr
+	Set     Expr
+}
+
+func (*ExprSetMembership) exprNode() {}
+
+// ExprSetSubset represents \subset(left, right).
+type ExprSetSubset struct {
+	BaseExpr
+	Left  Expr
+	Right Expr
+}
+
+func (*ExprSetSubset) exprNode() {}
 
 // ExprResult - \result or \result_N (for multi-return functions).
 // Index 0 corresponds to \result (first / only return value).

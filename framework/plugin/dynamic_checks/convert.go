@@ -30,11 +30,16 @@ type contractConverter struct {
 	oldOrder    []specir.Expr
 	counter     int
 	resultInfos []resultInfo // nil means use __result_N fallback
+	varTypes    map[string]ast.Expr
 }
 
 type oldVarInfo struct {
-	name       string
-	expr       specir.Expr
+	name string
+	expr specir.Expr
+	// indexed is set when expr is the container of an indexed \old expression
+	// whose index depends on a quantifier variable; the index is then applied
+	// to the snapshot instead of being evaluated before the quantifier.
+	indexed    bool
 	isDeclared bool
 }
 
@@ -42,6 +47,41 @@ func newContractConverter() *contractConverter {
 	return &contractConverter{
 		oldVars:  make(map[specir.Expr]*oldVarInfo),
 		oldOrder: make([]specir.Expr, 0),
+		varTypes: make(map[string]ast.Expr),
+	}
+}
+
+func (c *contractConverter) SetFuncVarTypes(funcDecl *ast.FuncDecl) {
+	collect := func(fields *ast.FieldList) {
+		if fields == nil {
+			return
+		}
+		for _, field := range fields.List {
+			for _, name := range field.Names {
+				c.varTypes[name.Name] = field.Type
+			}
+		}
+	}
+	collect(funcDecl.Recv)
+	collect(funcDecl.Type.Params)
+	collect(funcDecl.Type.Results)
+}
+
+// TypeOf returns the Go type of a specification expression when it can be
+// derived from a function parameter or named result.
+func (c *contractConverter) TypeOf(expr specir.Expr) ast.Expr {
+	switch e := expr.(type) {
+	case *specir.ExprVar:
+		return c.varTypes[e.Name]
+	case *specir.ExprUnary:
+		return c.TypeOf(e.Expr)
+	case *specir.ExprBinary:
+		if typ := c.TypeOf(e.Left); typ != nil {
+			return typ
+		}
+		return c.TypeOf(e.Right)
+	default:
+		return nil
 	}
 }
 
@@ -66,19 +106,81 @@ func (c *contractConverter) Convert(expr specir.Expr) ast.Expr {
 }
 
 func (c *contractConverter) CollectOld(expr specir.Expr) {
+	c.collectOld(expr, nil)
+}
+
+func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bool) {
 	specir.Walk(expr, func(e specir.Expr) bool {
-		if old, ok := e.(*specir.ExprOld); ok {
-			if _, exists := c.oldVars[old.Inner]; !exists {
+		switch e := e.(type) {
+		case *specir.ExprOld:
+			if _, exists := c.oldVars[e.Inner]; !exists {
+				snapshot, indexed := oldSnapshotTarget(e.Inner, boundVars)
 				c.counter++
-				c.oldVars[old.Inner] = &oldVarInfo{
-					name: fmt.Sprintf("__old_%d", c.counter),
-					expr: old.Inner,
+				c.oldVars[e.Inner] = &oldVarInfo{
+					name:    fmt.Sprintf("__old_%d", c.counter),
+					expr:    snapshot,
+					indexed: indexed,
 				}
-				c.oldOrder = append(c.oldOrder, old.Inner)
+				c.oldOrder = append(c.oldOrder, e.Inner)
 			}
+		case *specir.ExprQuantifier:
+			nested := make(map[string]bool, len(boundVars)+len(e.Vars))
+			for name := range boundVars {
+				nested[name] = true
+			}
+			for _, variable := range e.Vars {
+				nested[variable.Name] = true
+			}
+			c.collectOld(e.Body, nested)
+			return false
 		}
 		return true
 	})
+}
+
+// oldSnapshotTarget lifts an indexed expression such as a[i], where the index
+// refers to a quantifier variable, to its container a, which can be captured
+// before the quantifier variable enters scope.
+func oldSnapshotTarget(expr specir.Expr, boundVars map[string]bool) (specir.Expr, bool) {
+	dependsOnBound := false
+	root := expr
+	for {
+		index, ok := root.(*specir.ExprIndex)
+		if !ok {
+			break
+		}
+		if mentionsVars(index.Index, boundVars) {
+			dependsOnBound = true
+		}
+		root = index.Base
+	}
+	v, ok := root.(*specir.ExprVar)
+	if !ok || !dependsOnBound {
+		return expr, false
+	}
+	return v, true
+}
+
+func mentionsVars(expr specir.Expr, names map[string]bool) bool {
+	found := false
+	specir.Walk(expr, func(e specir.Expr) bool {
+		if v, ok := e.(*specir.ExprVar); ok && names[v.Name] {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// replaceIndexRoot rebuilds an index chain with its container replaced by name.
+func replaceIndexRoot(expr specir.Expr, name string) specir.Expr {
+	index, ok := expr.(*specir.ExprIndex)
+	if !ok {
+		return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: expr.GetSpan()}, Name: name}
+	}
+	replaced := *index
+	replaced.Base = replaceIndexRoot(index.Base, name)
+	return &replaced
 }
 
 func (c *contractConverter) GetOldVars() []*oldVarInfo {
@@ -89,6 +191,27 @@ func (c *contractConverter) GetOldVars() []*oldVarInfo {
 	return result
 }
 
+func (c *contractConverter) OldSnapshotExpr(info *oldVarInfo) ast.Expr {
+	source := c.Convert(info.expr)
+	v, ok := info.expr.(*specir.ExprVar)
+	if !ok {
+		return source
+	}
+	sliceType, ok := c.varTypes[v.Name].(*ast.ArrayType)
+	if !ok || sliceType.Len != nil {
+		return source
+	}
+	emptySlice := &ast.CallExpr{
+		Fun:  &ast.ArrayType{Elt: sliceType.Elt},
+		Args: []ast.Expr{&ast.Ident{Name: "nil"}},
+	}
+	return &ast.CallExpr{
+		Fun:      &ast.Ident{Name: "append"},
+		Args:     []ast.Expr{emptySlice, source},
+		Ellipsis: token.Pos(1),
+	}
+}
+
 func (c *contractConverter) newVar() string {
 	c.counter++
 	return strconv.Itoa(c.counter)
@@ -96,6 +219,9 @@ func (c *contractConverter) newVar() string {
 
 func (c *contractConverter) convertOld(old *specir.ExprOld) ast.Expr {
 	if info, exists := c.oldVars[old.Inner]; exists && info.isDeclared {
+		if info.indexed {
+			return c.Convert(replaceIndexRoot(old.Inner, info.name))
+		}
 		return &ast.Ident{Name: info.name}
 	}
 	return c.Convert(old.Inner)
@@ -107,12 +233,24 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 		return convertLiteral(e)
 	case *specir.ExprVar:
 		return &ast.Ident{Name: e.Name}
+	case *specir.ExprSelector:
+		return &ast.SelectorExpr{
+			X:   conv.Convert(e.Expr),
+			Sel: &ast.Ident{Name: e.Field},
+		}
 	case *specir.ExprUnary:
 		return &ast.UnaryExpr{
 			Op: convertUnaryOp(e.Op),
 			X:  conv.Convert(e.Expr),
 		}
 	case *specir.ExprBinary:
+		if e.Op == specir.OpXor {
+			return &ast.ParenExpr{X: &ast.BinaryExpr{
+				X:  conv.Convert(e.Left),
+				Op: token.NEQ,
+				Y:  conv.Convert(e.Right),
+			}}
+		}
 		if e.Op == specir.OpImplies {
 			return &ast.BinaryExpr{
 				X:  &ast.UnaryExpr{Op: token.NOT, X: conv.Convert(e.Left)},
@@ -125,10 +263,21 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 			Op: convertBinaryOp(e.Op),
 			Y:  conv.Convert(e.Right),
 		}
+	case *specir.ExprIndex:
+		return &ast.IndexExpr{
+			X:     conv.Convert(e.Base),
+			Index: conv.Convert(e.Index),
+		}
 	case *specir.ExprCall:
 		return convertCall(conv, e)
 	case *specir.ExprConditional:
 		return convertConditional(conv, e)
+	case *specir.ExprSetMembership:
+		return convertSetMembership(conv, e)
+	case *specir.ExprSetSubset:
+		return convertSetSubset(conv, e)
+	case *specir.ExprSet:
+		panic("finite set literals are only valid in membership and subset predicates")
 	case *specir.ExprQuantifier:
 		return convertQuantifier(conv, e)
 	case *specir.ExprOld:
@@ -138,6 +287,56 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 	default:
 		panic(fmt.Sprintf("unsupported expression type: %T", expr))
 	}
+}
+
+func convertSetMembership(conv exprConverter, membership *specir.ExprSetMembership) ast.Expr {
+	set, ok := membership.Set.(*specir.ExprSet)
+	if !ok {
+		panic("dynamic_checks only supports membership in finite set literals")
+	}
+	if len(set.Elements) == 0 {
+		return &ast.Ident{Name: "false"}
+	}
+
+	var condition ast.Expr
+	for _, candidate := range set.Elements {
+		equal := &ast.BinaryExpr{
+			X:  conv.Convert(membership.Element),
+			Op: token.EQL,
+			Y:  conv.Convert(candidate),
+		}
+		if condition == nil {
+			condition = equal
+		} else {
+			condition = &ast.BinaryExpr{X: condition, Op: token.LOR, Y: equal}
+		}
+	}
+	return condition
+}
+
+func convertSetSubset(conv exprConverter, subset *specir.ExprSetSubset) ast.Expr {
+	left, leftOK := subset.Left.(*specir.ExprSet)
+	right, rightOK := subset.Right.(*specir.ExprSet)
+	if !leftOK || !rightOK {
+		panic("dynamic_checks only supports subset checks between finite set literals")
+	}
+	if len(left.Elements) == 0 {
+		return &ast.Ident{Name: "true"}
+	}
+
+	var condition ast.Expr
+	for _, element := range left.Elements {
+		membership := convertSetMembership(conv, &specir.ExprSetMembership{
+			Element: element,
+			Set:     right,
+		})
+		if condition == nil {
+			condition = membership
+		} else {
+			condition = &ast.BinaryExpr{X: condition, Op: token.LAND, Y: membership}
+		}
+	}
+	return condition
 }
 
 func convertLiteral(lit *specir.ExprLiteral) ast.Expr {
@@ -222,7 +421,17 @@ func convertBinaryOp(op specir.BinaryOp) token.Token {
 	case specir.OpOr:
 		return token.LOR
 	case specir.OpXor:
+		return token.NEQ
+	case specir.OpBitAnd:
+		return token.AND
+	case specir.OpBitOr:
+		return token.OR
+	case specir.OpBitXor:
 		return token.XOR
+	case specir.OpShl:
+		return token.SHL
+	case specir.OpShr:
+		return token.SHR
 	default:
 		return token.EQL
 	}
@@ -240,13 +449,14 @@ func convertCall(conv exprConverter, call *specir.ExprCall) ast.Expr {
 }
 
 func convertConditional(conv exprConverter, cond *specir.ExprConditional) ast.Expr {
+	resultType := conditionalResultType(cond.Then, cond.Else)
 	return &ast.CallExpr{
 		Fun: &ast.FuncLit{
 			Type: &ast.FuncType{
 				Params: &ast.FieldList{},
 				Results: &ast.FieldList{
 					List: []*ast.Field{
-						{Type: &ast.Ident{Name: "bool"}},
+						{Type: resultType},
 					},
 				},
 			},
@@ -273,4 +483,53 @@ func convertConditional(conv exprConverter, cond *specir.ExprConditional) ast.Ex
 			},
 		},
 	}
+}
+
+func conditionalResultType(thenExpr, elseExpr specir.Expr) ast.Expr {
+	thenType := inferredExprType(thenExpr)
+	elseType := inferredExprType(elseExpr)
+	if thenType != "" && thenType == elseType {
+		return &ast.Ident{Name: thenType}
+	}
+	// An interface result keeps mixed or currently unknown branch types valid
+	// for equality checks, while common scalar cases retain their concrete type.
+	return &ast.InterfaceType{Methods: &ast.FieldList{}}
+}
+
+func inferredExprType(expr specir.Expr) string {
+	switch e := expr.(type) {
+	case *specir.ExprLiteral:
+		switch e.Kind {
+		case specir.LitBool:
+			return "bool"
+		case specir.LitInteger:
+			return "int"
+		case specir.LitReal, specir.LitFloat:
+			return "float64"
+		case specir.LitString:
+			return "string"
+		}
+	case *specir.ExprUnary:
+		if e.Op == specir.UnaryNot {
+			return "bool"
+		}
+		return inferredExprType(e.Expr)
+	case *specir.ExprBinary:
+		switch e.Op {
+		case specir.OpEq, specir.OpNeq, specir.OpLe, specir.OpGe, specir.OpLt, specir.OpGt,
+			specir.OpAnd, specir.OpOr, specir.OpXor, specir.OpImplies:
+			return "bool"
+		default:
+			left := inferredExprType(e.Left)
+			if left == inferredExprType(e.Right) {
+				return left
+			}
+		}
+	case *specir.ExprConditional:
+		thenType := inferredExprType(e.Then)
+		if thenType == inferredExprType(e.Else) {
+			return thenType
+		}
+	}
+	return ""
 }

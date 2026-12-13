@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// lower_bound finds the first index in the sorted prefix where v could be inserted.
+/*@
 requires valid: \valid_read(a + (0..n-1));
 requires increasing: Increasing(a, n);
 assigns \nothing;

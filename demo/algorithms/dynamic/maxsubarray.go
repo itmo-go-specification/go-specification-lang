@@ -1,5 +1,6 @@
 package dynamic
 
+// MaxSubarray returns the largest sum of a nonempty contiguous subarray.
 /*@
 requires len(nums) > 0;
 ensures \true;

@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// mayNegate negates x when mode is true.
+/*@
 requires (mode == \true) || (mode == \false);
 assigns \nothing;
 ensures ((!(mode == 0)) || (\result == x)) && ((!(mode == 1)) || (\result == -x));

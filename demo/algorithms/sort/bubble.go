@@ -1,5 +1,6 @@
 package sort
 
+// BubbleSort sorts arr in ascending order by swapping adjacent elements.
 /*@
 requires \true;
 assigns arr[0 .. len(arr)-1];

@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// min returns the smaller of a and b.
+/*@
 assigns \nothing;
 ensures (\result == a) || (\result == b);
 ensures (\result <= a) && (\result <= b);

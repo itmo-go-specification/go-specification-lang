@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// inc increments x and returns the result.
+/*@
 assigns x;
 ensures x == \old(x) + 1;
 */

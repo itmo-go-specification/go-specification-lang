@@ -25,10 +25,26 @@ const (
 // LocationSet - assigns / loop assigns
 type LocationSet struct {
 	Kind LocationSetKind
+	// Specified distinguishes an explicit assigns clause from the zero value
+	// used when a contract has no assigns clause at all.
+	Specified bool `json:"specified,omitempty"`
 
 	// if Kind == LocSetNothing then Vars is empty. Ex: \nothinf
 	// Vars используется, если Kind == LocSetVars
 	Vars []string // if Kind == LocSetVars. Ex: assigns i, counted;
+}
+
+// Behavior is a named function-contract case guarded by its assumes clauses.
+type Behavior struct {
+	Name     string   `json:"name"`
+	Span     Span     `json:"span,omitempty"`
+	StartPos Position `json:"startPos,omitempty"`
+	EndPos   Position `json:"endPos,omitempty"`
+
+	Assumes  []NamedPredicate `json:"assumes,omitempty"`
+	Requires []NamedPredicate `json:"requires,omitempty"`
+	Ensures  []NamedPredicate `json:"ensures,omitempty"`
+	Assigns  LocationSet      `json:"assigns"`
 }
 
 // ===== GOSL (ACSL) Contract type =====
@@ -47,8 +63,9 @@ type FuncContract struct {
 	StartPos Position
 	EndPos   Position
 
-	Requires []NamedPredicate
-	Ensures  []NamedPredicate
+	Requires  []NamedPredicate
+	Ensures   []NamedPredicate
+	Behaviors []Behavior
 
 	// assigns locations. Ex: assigns \nothing;
 	Assigns LocationSet

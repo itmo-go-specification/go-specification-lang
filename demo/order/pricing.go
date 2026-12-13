@@ -1,5 +1,6 @@
 package order
 
+// UnitPrice returns the unit price in cents.
 /*@
 requires unitCents >= 0;
 ensures res == unitCents;
@@ -9,6 +10,7 @@ func UnitPrice(unitCents int) (res int) {
 	return unitCents
 }
 
+// ApplyDiscount subtracts a percentage discount rounded down to whole cents.
 /*@
 requires totalCents >= 0;
 requires (percent >= 0) && (percent <= 100);
@@ -21,6 +23,7 @@ func ApplyDiscount(totalCents, percent int) (res int) {
 	return totalCents - discount
 }
 
+// ClampQuantity limits qty to the inclusive range [minQty, maxQty].
 /*@
 requires minQty <= maxQty;
 ensures res >= minQty;
@@ -37,6 +40,7 @@ func ClampQuantity(qty, minQty, maxQty int) (res int) {
 	return qty
 }
 
+// SplitEvenly divides the total into equal shares and returns the share and leftover cents.
 /*@
 requires totalCents >= 0;
 requires parts > 0;
@@ -51,6 +55,7 @@ func SplitEvenly(totalCents, parts int) (perPart int, remainder int) {
 	return perPart, remainder
 }
 
+// OrderTotal returns the total price in cents for qty units.
 /*@
 requires unitCents >= 0;
 requires qty >= 0;

@@ -2,25 +2,50 @@ package notation
 
 import checks "gpma/framework/plugin/dynamic_checks/check"
 
-/*
-@
-requires \forall i integer; (0 <= i) && (i < n) ==> (a[i] >= 0);
+// SumPositive sums all elements of a, which must be nonnegative.
+/*@
+requires n == len(a);
+requires \forall i integer; (0 <= i) && (i < n) ==> a[i] >= 0;
 ensures \result >= 0;
 */
 func SumPositive(a []int, n int) int {
+	checks.CheckAt(n == len(a), "../../../samples/projects/forall/forall.go", 5, "precondition")
 	checks.CheckAt(func() bool {
-		for i := 0; i < n; i++ {
+		for i := int(0); i < n; i++ {
 			if !(a[i] >= 0) {
 				return false
 			}
 		}
 		return true
-	}(), "../../../samples/projects/forall/forall.go", 5, "precondition")
+	}(), "../../../samples/projects/forall/forall.go", 6, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(__result_0 >= 0, "../../../samples/projects/forall/forall.go", 6, "postcondition")
+	defer func() {
+		checks.CheckAt(__result_0 >= 0, "../../../samples/projects/forall/forall.go", 7, "postcondition")
+	}()
 	s := 0
+
 	for i := 0; i < n; i++ {
+		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/forall/forall.go", 13, "loop invariant")
+		checks.CheckAt(func() bool {
+			for j := 0; j < n; j++ {
+				if !(a[j] >= 0) {
+					return false
+				}
+			}
+			return true
+		}(), "../../../samples/projects/forall/forall.go", 13, "loop invariant")
+		checks.CheckAt(s >= 0, "../../../samples/projects/forall/forall.go", 13, "loop invariant")
 		s += a[i]
+		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/forall/forall.go", 13, "loop invariant")
+		checks.CheckAt(func() bool {
+			for j := 0; j < n; j++ {
+				if !(a[j] >= 0) {
+					return false
+				}
+			}
+			return true
+		}(), "../../../samples/projects/forall/forall.go", 13, "loop invariant")
+		checks.CheckAt(s >= 0, "../../../samples/projects/forall/forall.go", 13, "loop invariant")
 	}
 	{
 		__result_0 = s
@@ -28,20 +53,24 @@ func SumPositive(a []int, n int) int {
 	}
 }
 
-/*
-@
+// FirstElement returns the first element of the nonempty prefix a[:n].
+/*@
+requires (0 < n) && (n <= len(a));
 ensures \exists i integer; (0 <= i) && (i < n) && (\result == a[i]);
 */
 func FirstElement(a []int, n int) int {
+	checks.CheckAt(0 < n && n <= len(a), "../../../samples/projects/forall/forall.go", 25, "precondition")
 	var __result_0 int
-	defer checks.CheckAt(func() bool {
-		for i := 0; i < n; i++ {
-			if __result_0 == a[i] {
-				return true
+	defer func() {
+		checks.CheckAt(func() bool {
+			for i := int(0); i < n; i++ {
+				if __result_0 == a[i] {
+					return true
+				}
 			}
-		}
-		return false
-	}(), "../../../samples/projects/forall/forall.go", 18, "postcondition")
+			return false
+		}(), "../../../samples/projects/forall/forall.go", 26, "postcondition")
+	}()
 	{
 		__result_0 = a[0]
 		return __result_0

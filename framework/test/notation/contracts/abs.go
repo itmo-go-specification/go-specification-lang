@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// abs returns the absolute value of x.
+/*@
 assigns \nothing;
 ensures (\result == x) || (\result == -x);
 ensures \result >= 0;

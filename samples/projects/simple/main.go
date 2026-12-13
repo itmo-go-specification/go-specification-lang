@@ -4,8 +4,8 @@ import (
 	"fmt"
 )
 
-/*
-@
+// check prints a message when the precondition holds.
+/*@
 requires (f == \true);
 assigns \nothing;
 */

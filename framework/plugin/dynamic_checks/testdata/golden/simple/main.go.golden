@@ -5,8 +5,8 @@ import (
 	checks "gpma/framework/plugin/dynamic_checks/check"
 )
 
-/*
-@
+// check prints a message when the precondition holds.
+/*@
 requires (f == \true);
 assigns \nothing;
 */

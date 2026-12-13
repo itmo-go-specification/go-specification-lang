@@ -1,7 +1,7 @@
 package clamp
 
-/*
-@
+// clamp limits x to the inclusive range [min, max].
+/*@
 requires min <= max;
 ensures \result >= min;
 ensures \result <= max;

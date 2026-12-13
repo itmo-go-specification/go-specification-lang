@@ -2,8 +2,8 @@ package main
 
 import checks "gpma/framework/plugin/dynamic_checks/check"
 
-/*
-@
+// IncNonNegative returns the successor of a nonnegative integer.
+/*@
 requires n >= 0;
 ensures \result >= n;
 ensures \result > 0;
@@ -23,8 +23,8 @@ func IncNonNegative(n int) int {
 	}
 }
 
-/*
-@
+// Mid returns the integer midpoint of a and b.
+/*@
 requires a <= b;
 ensures \result >= a;
 ensures \result <= b;

@@ -65,15 +65,15 @@ module Failures
     absurd
 
   let bump (a: (array int)) : int
-    requires { [#"failures.go" 74 11 74 22] [@expl:requires] ((length a) >= 1) }
-    ensures { [#"failures.go" 75 10 75 32] [@expl:ensures] (a[0] = ((old a[0]) + 1)) }
-    ensures { [#"failures.go" 76 10 76 25] [@expl:ensures] (result = a[0]) }
+    requires { [#"failures.go" 75 11 75 22] [@expl:requires] ((length a) >= 1) }
+    ensures { [#"failures.go" 76 10 76 32] [@expl:ensures] (a[0] = ((old a[0]) + 1)) }
+    ensures { [#"failures.go" 77 10 77 25] [@expl:ensures] (result = a[0]) }
   =
     begin
-      ([#"failures.go" 79 1 79 5] (a[0] <- (([#"failures.go" 79 1 79 5] a[0]) + 1)));
+      ([#"failures.go" 80 1 80 5] (a[0] <- (([#"failures.go" 80 1 80 5] a[0]) + 1)));
       ()
     end;
-    (return ([#"failures.go" 80 8 80 12] a[0]));
+    (return ([#"failures.go" 81 8 81 12] a[0]));
     absurd
 
   let order (a: (array int)) : int
@@ -84,14 +84,14 @@ module Failures
     absurd
 
   let continueRunsPost (n: int) : int
-    requires { [#"failures.go" 85 13 85 19] [@expl:requires] (n >= 0) }
+    requires { [#"failures.go" 86 13 86 19] [@expl:requires] (n >= 0) }
   =
     let ref c = 0 in
     begin
       let ref i = 0 in
       while (i < n) do
-        invariant { [#"failures.go" 89 18 89 37] [@expl:loop invariant bounds] ((0 <= i) /\ (i <= n)) }
-        variant { [#"failures.go" 90 16 90 21] [@expl:loop variant] (n - i) }
+        invariant { [#"failures.go" 90 18 90 37] [@expl:loop invariant bounds] ((0 <= i) /\ (i <= n)) }
+        variant { [#"failures.go" 91 16 91 21] [@expl:loop variant] (n - i) }
         try
           if (i = 0) then begin
             (raise Continue);
@@ -109,10 +109,10 @@ module Failures
     absurd
 
   let mustNotPanic (x: int) : int
-    requires { [#"failures.go" 102 13 102 19] [@expl:requires] (x >= 0) }
+    requires { [#"failures.go" 103 13 103 19] [@expl:requires] (x >= 0) }
   =
     if (x = 0) then begin
-      ([#"failures.go" 105 2 105 15] [@expl:unreachable panic] absurd);
+      ([#"failures.go" 106 2 106 15] [@expl:unreachable panic] absurd);
       ()
     end;
     (return x);

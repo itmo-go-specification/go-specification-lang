@@ -6,8 +6,8 @@ predicate positive(x integer) = x > 0;
 predicate non_negative(x integer) = x >= 0;
 */
 
-/*
-@
+// WrongInc subtracts 1000 to demonstrate a postcondition violation.
+/*@
 requires non_negative(n);
 ensures positive(res);
 */

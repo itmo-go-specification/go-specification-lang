@@ -1,7 +1,7 @@
 package spec_comb
 
-/*
-@
+// HasZero reports whether the first n elements of a contain zero.
+/*@
 ensures \exists a int ; a == true;
 */
 func HasZero(a []int, n int) bool {

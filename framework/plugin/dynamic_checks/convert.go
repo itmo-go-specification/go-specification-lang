@@ -244,13 +244,6 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 			X:  conv.Convert(e.Expr),
 		}
 	case *specir.ExprBinary:
-		if e.Op == specir.OpXor {
-			return &ast.ParenExpr{X: &ast.BinaryExpr{
-				X:  conv.Convert(e.Left),
-				Op: token.NEQ,
-				Y:  conv.Convert(e.Right),
-			}}
-		}
 		if e.Op == specir.OpImplies {
 			return &ast.BinaryExpr{
 				X:  &ast.UnaryExpr{Op: token.NOT, X: conv.Convert(e.Left)},
@@ -258,11 +251,17 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 				Y:  conv.Convert(e.Right),
 			}
 		}
-		return &ast.BinaryExpr{
+		binary := &ast.BinaryExpr{
 			X:  conv.Convert(e.Left),
 			Op: convertBinaryOp(e.Op),
 			Y:  conv.Convert(e.Right),
 		}
+		// Preserve ACSL grouping where Go precedence differs.
+		switch e.Op {
+		case specir.OpShl, specir.OpShr, specir.OpBitAnd, specir.OpBitOr, specir.OpBitXor, specir.OpXor:
+			return &ast.ParenExpr{X: binary}
+		}
+		return binary
 	case *specir.ExprIndex:
 		return &ast.IndexExpr{
 			X:     conv.Convert(e.Base),

@@ -69,7 +69,7 @@ jobs:
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: ${{ matrix.modules }}
-          args: --disable=unused
+          args: --disable=unused --max-same-issues=0 --max-issues-per-linter=0
         continue-on-error: false
 
   test:

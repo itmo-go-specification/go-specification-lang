@@ -88,7 +88,7 @@ func BreakInSwitch(n int) int {
 	for i := 0; i < n; i++ {
 		switch i {
 		case 0:
-			break
+			break //nolint:staticcheck // SA4011 Test that the translator exits only the switch and still executes steps++.
 		}
 		steps++
 	}

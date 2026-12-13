@@ -20,3 +20,9 @@ overlays/*
 .antlr
 
 debug.gobra
+
+# WhyML
+/whyml/**/.local.mk
+/whyml/**/.why3.conf*
+/whyml/**/__pycache__/
+**/whyml-out/

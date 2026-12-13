@@ -1,0 +1,73 @@
+module History
+  use int.Int
+  use map.Map
+
+  type channel = { cursor: int; data: map int int }
+
+  predicate prefix (a b: channel) =
+    0 <= a.cursor <= b.cursor /\
+    forall i. 0 <= i < a.cursor -> a.data[i] = b.data[i]
+
+  predicate mem_add (x: int) (a b: channel) =
+    exists i. 0 <= i /\ a.cursor <= i < b.cursor /\ b.data[i] = x
+
+  predicate mem (x: int) (q: channel) =
+    exists i. 0 <= i < q.cursor /\ q.data[i] = x
+
+  let ghost function make () : channel =
+    {cursor = 0; data = fun _ -> 0}
+
+  let ghost function enqueue (q: channel) (x: int) : channel =
+    {cursor = q.cursor + 1; data = q.data[q.cursor <- x]}
+
+  let function last (q: channel) : int = q.data[q.cursor - 1]
+
+  let ghost send (q: channel) (x: int) : channel
+    requires { 0 <= q.cursor }
+    ensures { result = enqueue q x /\ prefix q result }
+    ensures { last result = x /\ mem_add x q result }
+  = enqueue q x
+
+  (* A completed reception, parameterized by the sender's history. *)
+  let ghost recv (before after: channel) : int
+    requires { prefix before after /\ after.cursor = before.cursor + 1 }
+    ensures { result = last after /\ mem_add result before after }
+  = last after
+
+  lemma membership: forall q: channel, x y: int. 0 <= q.cursor ->
+    (mem y (enqueue q x) <-> y = x \/ mem y q)
+
+  lemma forward_prefix: forall a b c: channel.
+    prefix a b -> prefix b c -> prefix a c
+
+  predicate ordered (q: channel) =
+    forall i j. 0 <= i < j < q.cursor -> q.data[i] < q.data[j]
+
+  lemma ordered_append: forall q: channel, x: int.
+    0 <= q.cursor -> ordered q -> (forall y. mem y q -> y < x) ->
+    ordered (enqueue q x)
+end
+
+module Weak
+  use int.Int
+  use map.Map
+  use History
+
+  predicate echo_post (a b: channel) =
+    0 <= a.cursor = b.cursor /\
+    forall i. 0 <= i < a.cursor -> a.data[i] = b.data[i]
+
+  let ghost echo_step (a b next: channel) : channel
+    requires { echo_post a b /\ prefix a next /\ next.cursor = a.cursor + 1 }
+    ensures { echo_post next result /\ prefix b result }
+  = send b (recv a next)
+
+  predicate at_least (q: channel) (lo: int) =
+    forall i. 0 <= i < q.cursor -> lo <= q.data[i]
+
+  (* Arbitrary prefix extension on the edge between two children. *)
+  let lemma forward_satisfaction (a before after: channel) (lo: int)
+    requires { prefix before after /\ echo_post a after /\ at_least a lo }
+    ensures { at_least after lo /\ prefix before after }
+  = ()
+end

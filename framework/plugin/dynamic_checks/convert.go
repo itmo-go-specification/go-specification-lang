@@ -75,6 +75,8 @@ func (c *contractConverter) TypeOf(expr specir.Expr) ast.Expr {
 		return c.varTypes[e.Name]
 	case *specir.ExprUnary:
 		return c.TypeOf(e.Expr)
+	case *specir.ExprCast:
+		return logicGoType(e.Type)
 	case *specir.ExprBinary:
 		if typ := c.TypeOf(e.Left); typ != nil {
 			return typ
@@ -145,6 +147,11 @@ func oldSnapshotTarget(expr specir.Expr, boundVars map[string]bool) (specir.Expr
 	dependsOnBound := false
 	root := expr
 	for {
+		// In \old((int)a[i]) only a is available before the loop.
+		if cast, ok := root.(*specir.ExprCast); ok {
+			root = cast.Expr
+			continue
+		}
 		index, ok := root.(*specir.ExprIndex)
 		if !ok {
 			break
@@ -174,6 +181,11 @@ func mentionsVars(expr specir.Expr, names map[string]bool) bool {
 
 // replaceIndexRoot rebuilds an index chain with its container replaced by name.
 func replaceIndexRoot(expr specir.Expr, name string) specir.Expr {
+	if cast, ok := expr.(*specir.ExprCast); ok {
+		replaced := *cast
+		replaced.Expr = replaceIndexRoot(cast.Expr, name)
+		return &replaced
+	}
 	index, ok := expr.(*specir.ExprIndex)
 	if !ok {
 		return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: expr.GetSpan()}, Name: name}
@@ -237,6 +249,11 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 		return &ast.SelectorExpr{
 			X:   conv.Convert(e.Expr),
 			Sel: &ast.Ident{Name: e.Field},
+		}
+	case *specir.ExprCast:
+		return &ast.CallExpr{
+			Fun:  logicGoType(e.Type),
+			Args: []ast.Expr{conv.Convert(e.Expr)},
 		}
 	case *specir.ExprUnary:
 		return &ast.UnaryExpr{
@@ -525,6 +542,8 @@ func inferredExprType(expr specir.Expr) string {
 				return left
 			}
 		}
+	case *specir.ExprCast:
+		return logicGoType(e.Type).Name
 	case *specir.ExprConditional:
 		thenType := inferredExprType(e.Then)
 		if thenType == inferredExprType(e.Else) {

@@ -51,6 +51,15 @@ type ExprSelector struct {
 
 func (*ExprSelector) exprNode() {}
 
+// ExprCast represents an explicit conversion (type)term.
+type ExprCast struct {
+	BaseExpr
+	Type TypeExpr
+	Expr Expr
+}
+
+func (*ExprCast) exprNode() {}
+
 // UnaryOp - unary-op ::= + | - | !
 type UnaryOp int
 

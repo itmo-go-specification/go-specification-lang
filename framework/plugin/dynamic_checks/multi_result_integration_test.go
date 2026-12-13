@@ -7,6 +7,41 @@ import (
 	"testing"
 )
 
+func TestResultNamesAvoidCollisions(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+
+type offset struct{ n int }
+
+/*@ ensures \result_0 == __result_2 && \result_1 == __result_2 + __result_0.n; */
+func (__result_0 offset) pair(__result_2 int) (int, int) {
+	__result_1 := __result_0.n
+	return __result_2, __result_2 + __result_1
+}
+
+func main() {
+	if a, b := (offset{3}).pair(7); a != 7 || b != 10 {
+		panic("unexpected return values")
+	}
+}
+`)
+	if err != nil {
+		t.Fatalf("instrumented program failed: %v\n%s", err, output)
+	}
+}
+
+func TestResultNameCollisionChecksReturnedValue(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+
+/*@ ensures \result == __result_0; */
+func increment(__result_0 int) int { return __result_0 + 1 }
+
+func main() { increment(7) }
+`)
+	if err == nil || !strings.Contains(output, "check failed") || !strings.Contains(output, "postcondition") {
+		t.Fatalf("expected a postcondition failure: %v\n%s", err, output)
+	}
+}
+
 func TestMultiResultReturnsPreserveGoSemantics(t *testing.T) {
 	src := `package example
 

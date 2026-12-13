@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"strings"
 
 	specir "gpma/framework/gosl/ir"
 )
@@ -37,45 +38,42 @@ type resultInfo struct {
 	isNamed bool     // true if the name comes from the source (not generated)
 }
 
-// collectResultInfos builds a slice of resultInfo for all return values.
-// If ALL return values are named, isNamed=true and the original names are used.
-// Otherwise (unnamed or mixed), generated names __result_0, __result_1, ... are used.
+// collectResultInfos keeps result positions independent of generated name suffixes.
 func collectResultInfos(funcDecl *ast.FuncDecl) []resultInfo {
 	if funcDecl.Type.Results == nil {
 		return nil
 	}
 
-	// Flatten fields into individual return values.
-	type raw struct {
-		name string // "" if unnamed
-		typ  ast.Expr
-	}
-	var flat []raw
+	var infos []resultInfo
+	allNamed := true
 	for _, field := range funcDecl.Type.Results.List {
 		if len(field.Names) == 0 {
-			flat = append(flat, raw{name: "", typ: field.Type})
-		} else {
-			for _, n := range field.Names {
-				flat = append(flat, raw{name: n.Name, typ: field.Type})
-			}
-		}
-	}
-
-	// Check if all are named.
-	allNamed := len(flat) > 0
-	for _, r := range flat {
-		if r.name == "" {
 			allNamed = false
-			break
+			infos = append(infos, resultInfo{typ: field.Type})
+			continue
+		}
+		for _, name := range field.Names {
+			infos = append(infos, resultInfo{name: name.Name, typ: field.Type, isNamed: true})
 		}
 	}
+	if allNamed {
+		return infos
+	}
 
-	infos := make([]resultInfo, len(flat))
-	for i, r := range flat {
-		if allNamed {
-			infos[i] = resultInfo{name: r.name, typ: r.typ, isNamed: true}
-		} else {
-			infos[i] = resultInfo{name: fmt.Sprintf("__result_%d", i), typ: r.typ, isNamed: false}
+	// A temporary must neither shadow a reference nor be shadowed at a return.
+	used := make(map[string]bool)
+	ast.Inspect(funcDecl, func(node ast.Node) bool {
+		if id, ok := node.(*ast.Ident); ok && strings.HasPrefix(id.Name, "__result_") {
+			used[id.Name] = true
+		}
+		return true
+	})
+
+	for i, suffix := 0, 0; i < len(infos); suffix++ {
+		name := resultVarName(suffix)
+		if !used[name] {
+			infos[i] = resultInfo{name: name, typ: infos[i].typ}
+			i++
 		}
 	}
 	return infos
@@ -86,10 +84,7 @@ func resultCount(funcDecl *ast.FuncDecl) int {
 	return len(collectResultInfos(funcDecl))
 }
 
-// resultVarName returns the generated variable name for the i-th return value.
-// For unnamed returns: __result_0, __result_1, ...
-// For named returns: the original name from source.
-// Requires collectResultInfos to have been called; use resultInfos[i].name directly when possible.
+// resultVarName returns a candidate name for a temporary.
 func resultVarName(i int) string {
 	return fmt.Sprintf("__result_%d", i)
 }
@@ -126,11 +121,11 @@ func createResultDeclarations(infos []resultInfo) []ast.Stmt {
 //
 // For unnamed returns:
 //
-//	return v0, v1  →  { __result_0 = v0; __result_1 = v1; return __result_0, __result_1 }
+//	return v0, v1  →  { tmp0, tmp1 = v0, v1; return tmp0, tmp1 }
 //
 // For named returns:
 //
-//	return v0, v1  →  { name0 = v0; name1 = v1; return }
+//	return v0, v1  →  { name0, name1 = v0, v1; return }
 //
 // Empty returns (bare "return") are left unchanged in both cases.
 func replaceReturnsInBlock(block *ast.BlockStmt, infos []resultInfo) {
@@ -188,10 +183,7 @@ func replaceReturnsInNestedBlocks(stmt ast.Stmt, infos []resultInfo) {
 	}
 }
 
-// createResultReturnBlock rewrites "return v0, v1, ..." as:
-//
-// Unnamed: { __result_0 = v0; __result_1 = v1; return __result_0, __result_1 }
-// Named:   { name0 = v0; name1 = v1; return }
+// createResultReturnBlock assigns the return expressions to the resolved result names.
 func createResultReturnBlock(ret *ast.ReturnStmt, infos []resultInfo) *ast.BlockStmt {
 	n := len(infos)
 	stmts := make([]ast.Stmt, 0, 2)

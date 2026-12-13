@@ -91,7 +91,7 @@ func logicFuncDecl(decl *specir.LogicDecl) *ast.FuncDecl {
 	}
 }
 
-func logicGoType(typ specir.TypeExpr) ast.Expr {
+func logicGoType(typ specir.TypeExpr) *ast.Ident {
 	switch typ.Kind {
 	case specir.TypeBoolean:
 		return &ast.Ident{Name: "bool"}

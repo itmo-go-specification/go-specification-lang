@@ -35,6 +35,9 @@ type exprJSON struct {
 	// Var / Call
 	Name string `json:"name,omitempty"`
 
+	// Cast
+	CastType *TypeExpr `json:"castType,omitempty"`
+
 	// Unary / Binary
 	UnaryOp  UnaryOp  `json:"unaryOp,omitempty"`
 	BinaryOp BinaryOp `json:"binaryOp,omitempty"`
@@ -94,6 +97,12 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			return nil, err
 		}
 		return &exprJSON{Kind: "selector", Span: t.GetSpan(), Expr: base, Name: t.Field}, nil
+	case *ExprCast:
+		inner, err := marshalExpr(t.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "cast", Span: t.GetSpan(), CastType: &t.Type, Expr: inner}, nil
 	case *ExprUnary:
 		inner, err := marshalExpr(t.Expr)
 		if err != nil {
@@ -260,6 +269,15 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			return nil, err
 		}
 		return &ExprSelector{BaseExpr: BaseExpr{Span: j.Span}, Expr: base, Field: j.Name}, nil
+	case "cast":
+		if j.CastType == nil || j.Expr == nil {
+			return nil, fmt.Errorf("cast requires a type and an operand")
+		}
+		inner, err := unmarshalExpr(j.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprCast{BaseExpr: BaseExpr{Span: j.Span}, Type: *j.CastType, Expr: inner}, nil
 	case "unary":
 		inner, err := unmarshalExpr(j.Expr)
 		if err != nil {

@@ -92,7 +92,7 @@ func (c *contractConverter) SetResultInfos(infos []resultInfo) {
 func (c *contractConverter) Convert(expr specir.Expr) ast.Expr {
 	switch e := expr.(type) {
 	case *specir.ExprOld:
-		return c.convertOld(e)
+		return c.convertOld(c, e)
 	case *specir.ExprResult:
 		// If we have resultInfos (named or unnamed), use the resolved name.
 		if c.resultInfos != nil && e.Index >= 0 && e.Index < len(c.resultInfos) {
@@ -217,14 +217,14 @@ func (c *contractConverter) newVar() string {
 	return strconv.Itoa(c.counter)
 }
 
-func (c *contractConverter) convertOld(old *specir.ExprOld) ast.Expr {
+func (c *contractConverter) convertOld(conv exprConverter, old *specir.ExprOld) ast.Expr {
 	if info, exists := c.oldVars[old.Inner]; exists && info.isDeclared {
 		if info.indexed {
-			return c.Convert(replaceIndexRoot(old.Inner, info.name))
+			return conv.Convert(replaceIndexRoot(old.Inner, info.name))
 		}
 		return &ast.Ident{Name: info.name}
 	}
-	return c.Convert(old.Inner)
+	return conv.Convert(old.Inner)
 }
 
 func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {

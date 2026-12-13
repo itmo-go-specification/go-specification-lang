@@ -8,6 +8,79 @@ import (
 	"testing"
 )
 
+func TestDynamicChecksAssertBeforeClosingBrace(t *testing.T) {
+	t.Run("empty function", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+func main() {
+	/*@ assert \false; */
+}
+`)
+		if err == nil || !strings.Contains(output, "panic: check failed at ") || !strings.Contains(output, "input.go:3: assertion") {
+			t.Fatalf("expected assertion failure at input.go:3, got %v\n%s", err, output)
+		}
+	})
+
+	t.Run("nested block", func(t *testing.T) {
+		const source = `package main
+func main() {
+	{
+		x := 7
+		_ = x
+		/*@ assert x == 7; */
+	}
+	return
+}
+`
+		if output, err := runInstrumentedProgram(t, source); err != nil {
+			t.Fatalf("expected block-local assertion to pass, got %v\n%s", err, output)
+		}
+		// Check that the assertion was actually emitted.
+		output, err := runInstrumentedProgram(t, strings.Replace(source, "x := 7", "x := 8", 1))
+		if err == nil || !strings.Contains(output, "input.go:6: assertion") {
+			t.Fatalf("expected assertion failure at input.go:6, got %v\n%s", err, output)
+		}
+	})
+
+	t.Run("before and inside block", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+func main() {
+	x := 1
+	/*@ assert x == 1; */
+	{
+		x = 2
+		/*@ assert x == 2; */
+		/*@ assert x == 3; */
+	}
+}
+`)
+		if err == nil || !strings.Contains(output, "input.go:8: assertion") {
+			t.Fatalf("expected only the last assertion to fail, got %v\n%s", err, output)
+		}
+	})
+
+	t.Run("clause boundaries", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+func main() {
+	switch 1 {
+	case 0:
+		/*@ assert \false; */
+	case 1:
+		x := 7
+		_ = x
+		/*@ assert x == 7; */
+	}
+	select {
+	default:
+		/*@ assert \false; */
+	}
+}
+`)
+		if err == nil || !strings.Contains(output, "input.go:13: assertion") {
+			t.Fatalf("expected only the selected default to fail, got %v\n%s", err, output)
+		}
+	})
+}
+
 func TestDynamicChecksSwitchCaseAssertion(t *testing.T) {
 	// Reproduce issue #75 and run the switch with both a matching and a nonmatching value.
 	output, err := runInstrumentedProgram(t, `package main

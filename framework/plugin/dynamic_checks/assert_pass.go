@@ -56,29 +56,42 @@ func applyAssertsToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl) bool {
 	}
 	funcDecl.Body.List = append(snapshots, funcDecl.Body.List...)
 
-	insertAsserts := func(list []ast.Stmt) []ast.Stmt {
+	appendAsserts := func(list []ast.Stmt, node ast.Stmt, trailing bool) []ast.Stmt {
+		info := astData.TryGetNodeInfo(node)
+		if info == nil {
+			return list
+		}
+		// A block can have both assertions before its opening brace and
+		// assertions inside it just before the closing brace.
+		offset := astData.FileSet.Position(node.Pos()).Offset
+		for _, assert := range info.Asserts {
+			if (assert.Span.Start > offset) != trailing {
+				continue
+			}
+			condition := conv.Convert(assert.Assertion.Expr)
+			check := createCheckCall(condition, "assertion", assert.Assertion.Label, assert.StartPos)
+			list = append(list, &ast.ExprStmt{X: check})
+		}
+		return list
+	}
+
+	insertAsserts := func(owner ast.Stmt, list []ast.Stmt) []ast.Stmt {
 		newList := make([]ast.Stmt, 0, len(list))
 		for _, stmt := range list {
-			if info := astData.TryGetNodeInfo(stmt); info != nil {
-				for _, assert := range info.Asserts {
-					condition := conv.Convert(assert.Assertion.Expr)
-					checkStmt := &ast.ExprStmt{X: createCheckCall(condition, "assertion", assert.Assertion.Label, assert.StartPos)}
-					newList = append(newList, checkStmt)
-				}
-			}
+			newList = appendAsserts(newList, stmt, false)
 			newList = append(newList, stmt)
 		}
-		return newList
+		return appendAsserts(newList, owner, true)
 	}
 
 	ast.Inspect(funcDecl.Body, func(n ast.Node) bool {
 		switch stmt := n.(type) {
 		case *ast.BlockStmt:
-			stmt.List = insertAsserts(stmt.List)
+			stmt.List = insertAsserts(stmt, stmt.List)
 		case *ast.CaseClause:
-			stmt.Body = insertAsserts(stmt.Body)
+			stmt.Body = insertAsserts(stmt, stmt.Body)
 		case *ast.CommClause:
-			stmt.Body = insertAsserts(stmt.Body)
+			stmt.Body = insertAsserts(stmt, stmt.Body)
 		}
 		return true
 	})

@@ -30,6 +30,7 @@ func TestProtocolRejected(t *testing.T) {
 		{"short", "func f(a <-chan int){<-a}", "go f(c);c<-1;c<-2", "deadlock"},
 		{"no sender", "", "<-c", "distinct sender"},
 		{"no receiver", "", "c<-1", "distinct sender"},
+		{"worker without channels", "func f(){}", "go f();<-c", "go requires a named worker"},
 		{"duplicate writer", "func f(a chan<- int){a<-1}", "go f(c);go f(c);<-c; <-c", "multiple senders"},
 		{"duplicate reader", "func f(a <-chan int){<-a}", "go f(c);go f(c);c<-1;c<-2", "multiple receivers"},
 		{"copy", "", "d:=c; <-d", "channel copies"},
@@ -50,6 +51,24 @@ func TestProtocolRejected(t *testing.T) {
 				t.Fatalf("expected %q, got %+v", tc.want, d)
 			}
 		})
+	}
+}
+
+func TestWriteArtifactRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "output.mlw")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeArtifact(target, "module M end"); err == nil {
+		t.Fatal("expected rename over a directory to fail")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "output.mlw" {
+		t.Fatalf("unexpected files after failed write: %v", entries)
 	}
 }
 

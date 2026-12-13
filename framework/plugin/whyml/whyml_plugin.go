@@ -2,6 +2,7 @@ package whyml
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"go/ast"
 	"os"
@@ -265,15 +266,15 @@ func writeArtifact(path, body string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
 	_, err = tmp.WriteString(body)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
+	err = stderrors.Join(err, tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
-		return err
+		return stderrors.Join(err, os.Remove(tmp.Name()))
 	}
-	return os.Rename(tmp.Name(), path)
+	return nil
 }
 
 func (p *WhyMLPlugin) info(file, msg string) *errors.Error {

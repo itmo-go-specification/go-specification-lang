@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -116,13 +117,17 @@ func (r *report) prove(negative bool, cfg why3.ProveConfig) error {
 
 // Generate each module in isolation through the same CLI as a user would.
 // Keep the Go checker independent of ANTLR when only checking manual models.
-func (r *report) plugin(cfg why3.ProveConfig) error {
+func (r *report) plugin(cfg why3.ProveConfig) (err error) {
 	start := time.Now()
 	dir, err := os.MkdirTemp("", "gpma-protocol-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil {
+			err = stderrors.Join(err, cleanupErr)
+		}
+	}()
 	if _, err := run("make", "-C", "../../framework", "gosl_parser"); err != nil {
 		return err
 	}
@@ -150,7 +155,7 @@ func (r *report) plugin(cfg why3.ProveConfig) error {
 		if d.Severity == errors.SeverityWarning {
 			warning := fmt.Sprintf("%s:%d — %s", filepath.Base(d.Position.File), d.Position.Line, d.Message)
 			fmt.Println(warning)
-			fmt.Fprintf(r, "- %s\n", warning)
+			fmt.Fprintf(&r.Builder, "- %s\n", warning)
 		}
 	}
 	files, err := os.ReadDir(generated)
@@ -168,7 +173,7 @@ func (r *report) plugin(cfg why3.ProveConfig) error {
 		}
 		list = append(list, model{path, "z3", true, map[string]int{m.goal: m.count}})
 	}
-	fmt.Fprintf(r, "\nСборка GPMA и пакетная генерация из `examples` заняли %.3f с. Получено модулей WhyML — %d.\n", time.Since(start).Seconds(), len(list))
+	fmt.Fprintf(&r.Builder, "\nСборка GPMA и пакетная генерация из `examples` заняли %.3f с. Получено модулей WhyML — %d.\n", time.Since(start).Seconds(), len(list))
 	cfg.Libraries = []string{"core"}
 	if err := r.proveModels("Перевод Go через плагин whyml", cfg, list); err != nil {
 		return err
@@ -240,7 +245,7 @@ func (r *report) proveModels(title string, cfg why3.ProveConfig, list []model) e
 	}
 	summary := fmt.Sprintf("%s — доказано %d/%d, не решено %d, попыток %d, Timeout %d, Unknown %d. Время %.3f с.", title, valid, total, total-valid, attempts, timeouts, unknown, time.Since(start).Seconds())
 	fmt.Println(summary)
-	fmt.Fprintf(r, "\n## %s\n\n%s\n\n%s", title, summary, table.String())
+	fmt.Fprintf(&r.Builder, "\n## %s\n\n%s\n\n%s", title, summary, table.String())
 	r.WriteString("\n")
 	r.failed = r.failed || valid != total
 	return nil
@@ -307,21 +312,21 @@ func check(mode string) error {
 		if provers == "" {
 			provers = "auto"
 		}
-		fmt.Fprintf(&r, "# Отчёт о проверке Go−\n\nЗапуск %s из `whyml/goroutines`.\n\n`make report PROVERS=%q TIMEOUT=%d`\n\nВ таблицах указана сумма времени решателя по подцелям. Состав целей и преобразования заданы в [реестре](../cmd/check/suite.go).\n\n## Окружение запуска\n\n", start.Format(time.RFC3339), provers, cfg.Timeout)
+		fmt.Fprintf(&r.Builder, "# Отчёт о проверке Go−\n\nЗапуск %s из `whyml/goroutines`.\n\n`make report PROVERS=%q TIMEOUT=%d`\n\nВ таблицах указана сумма времени решателя по подцелям. Состав целей и преобразования заданы в [реестре](../cmd/check/suite.go).\n\n## Окружение запуска\n\n", start.Format(time.RFC3339), provers, cfg.Timeout)
 		for _, tool := range []string{"why3 --version", "alt-ergo --version", "z3 --version", "cvc5 --version", "go version", "ocaml -version", "opam --version"} {
 			value, err := run(strings.Fields(tool)...)
 			if err != nil {
 				value = err.Error()
 			}
 			first, _, _ := strings.Cut(value, "\n")
-			fmt.Fprintf(&r, "- `%s` — %s\n", tool, first)
+			fmt.Fprintf(&r.Builder, "- `%s` — %s\n", tool, first)
 		}
 		lines := strings.Split(config, "\n")
 		for i, line := range lines {
 			lines[i] = strings.TrimSpace(line)
 		}
 		config = strings.Join(lines, "\n")
-		fmt.Fprintf(&r, "\nРегистрация решателей в Why3\n\n```\n%s\n```\n", config)
+		fmt.Fprintf(&r.Builder, "\nРегистрация решателей в Why3\n\n```\n%s\n```\n", config)
 	}
 	if mode != "negative-tests" && mode != "plugin" {
 		if err := r.prove(false, cfg); err != nil {
@@ -344,7 +349,7 @@ func check(mode string) error {
 		}
 	}
 	if mode == "report" {
-		fmt.Fprintf(&r, "\nОбщее время %.3f с.\n\n## Границы вывода\n\nValid для негативной группы подтверждает свидетельства нарушений и две формулы cmp. Ручные модели и результаты трансляции учтены раздельно. Прогресс всех горутин, планировщик Go и переполнение не доказаны. Отдельные проверки плагина описаны в [результатах](../docs/results.md).\n", time.Since(start).Seconds())
+		fmt.Fprintf(&r.Builder, "\nОбщее время %.3f с.\n\n## Границы вывода\n\nValid для негативной группы подтверждает свидетельства нарушений и две формулы cmp. Ручные модели и результаты трансляции учтены раздельно. Прогресс всех горутин, планировщик Go и переполнение не доказаны. Отдельные проверки плагина описаны в [результатах](../docs/results.md).\n", time.Since(start).Seconds())
 		if err := os.WriteFile("reports/verification-report.md", []byte(r.String()), 0644); err != nil {
 			return err
 		}

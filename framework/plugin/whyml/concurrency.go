@@ -193,6 +193,7 @@ func (p *protocol) spawn(parent *process, n *ast.GoStmt) {
 	f := p.workers[p.calledFunc(n.Call)]
 	if f == nil {
 		p.unsupported(n, "go requires a named worker with channel parameters in the selected files")
+		return
 	}
 	sig := f.obj.Type().(*types.Signature)
 	if sig.Variadic() || sig.Results().Len() != 0 || sig.Params().Len() != len(n.Call.Args) {

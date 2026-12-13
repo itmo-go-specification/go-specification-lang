@@ -32,7 +32,7 @@ func check() {
 	loop := strings.Index(got, "for i < 2")
 	lastCheck := strings.LastIndex(got, "checks.CheckAt")
 	increment := strings.Index(got, "i++")
-	if firstCheck < 0 || !(firstCheck < loop && increment < lastCheck) {
+	if firstCheck < 0 || firstCheck >= loop || increment >= lastCheck {
 		t.Fatalf("expected checks before the loop and after its body:\n%s", got)
 	}
 }

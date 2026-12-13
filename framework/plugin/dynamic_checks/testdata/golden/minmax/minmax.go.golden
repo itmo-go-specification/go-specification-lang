@@ -2,8 +2,8 @@ package minmax
 
 import checks "gpma/framework/plugin/dynamic_checks/check"
 
-/*
-@
+// MinMax returns the smallest and largest elements of a.
+/*@
 requires len(a) > 0;
 ensures \result_0 <= \result_1;
 */

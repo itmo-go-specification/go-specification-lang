@@ -1,5 +1,6 @@
 package search
 
+// Linear returns the index of the first match for target, or -1 if absent.
 /*@
 requires \true;
 ensures (ok == 1) || (ok == 0);

@@ -7,8 +7,8 @@ import (
 	"strconv"
 )
 
-/*
-@
+// foo prints num and returns its incremented value.
+/*@
 requires num >= 0.0;
 ensures num >= 2.0;
 assigns \nothing;

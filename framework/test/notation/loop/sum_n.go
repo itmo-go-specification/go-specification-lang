@@ -1,7 +1,7 @@
 package loop
 
-/*
-@
+// sumN sums the integers from 1 through n.
+/*@
 requires n >= 0;
 ensures \result == n*(n+1)/2;
 */

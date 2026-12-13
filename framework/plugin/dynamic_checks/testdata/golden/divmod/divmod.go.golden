@@ -2,8 +2,8 @@ package divmod
 
 import checks "gpma/framework/plugin/dynamic_checks/check"
 
-/*
-@
+// DivMod returns the quotient and remainder of a divided by b.
+/*@
 requires b != 0;
 ensures \result_0 == a / b;
 ensures \result_1 == a % b;
@@ -23,8 +23,7 @@ func DivMod(a, b int) (int, int) {
 		checks.CheckAt(__result_0*b+__result_1 == a, "../../../samples/projects/divmod/divmod.go", 8, "postcondition")
 	}()
 	{
-		__result_0 = a / b
-		__result_1 = a % b
+		__result_0, __result_1 = a/b, a%b
 		return __result_0, __result_1
 	}
 }

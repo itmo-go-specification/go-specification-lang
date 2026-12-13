@@ -2,8 +2,8 @@
 
 package contracts
 
-/*
-@
+// This example places a variable between the contract and count_after_var.
+/*@
 assigns \nothing;
 ensures bound: 0 <= \result <= n;
 */

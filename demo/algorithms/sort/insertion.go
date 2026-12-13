@@ -1,5 +1,6 @@
 package sort
 
+// InsertionSort sorts arr in ascending order by inserting each element into the sorted prefix.
 /*@
 requires \true;
 assigns arr[0 .. len(arr)-1];

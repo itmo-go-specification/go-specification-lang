@@ -15,8 +15,8 @@ check lemma block_comment_checked_lemma:
     \forall x integer; x == x;
 */
 
-/*
-@
+// IncBlockContract increments n under a block contract.
+/*@
 requires non_negative(n);
 ensures positive(\result);
 ensures \result == inc(n);
@@ -31,7 +31,7 @@ func Assertions(n int) int {
 	/*@ assert n + 0 == n; */
 
 	/*
-		@ assert n >= 0 ==> n >= 0; // TODO[GOLDEN]: incorrect golden
+		@ assert n >= 0 ==> n >= 0; // Implication with an inline comment.
 	*/
 
 	return n
@@ -48,7 +48,7 @@ func LoopLineAnnotation(n int) int {
 	return i
 }
 
-// TODO[GOLDEN]: incorrect golden
+// LoopBlockAnnotation checks two invariants and a decreasing variant.
 func LoopBlockAnnotation(n int) int {
 	i := 0
 

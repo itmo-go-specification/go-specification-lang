@@ -275,7 +275,7 @@ func TestWhyMLDemos(t *testing.T) {
 	}{
 		{"sort/insertion_sort.go", 0, nil},
 		{"success/control_flow.go", 0, nil},
-		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "89:", "105:"}},
+		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {

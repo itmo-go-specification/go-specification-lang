@@ -1,7 +1,7 @@
 package minmax
 
-/*
-@
+// MinMax returns the smallest and largest elements of a.
+/*@
 requires len(a) > 0;
 ensures \result_0 <= \result_1;
 */

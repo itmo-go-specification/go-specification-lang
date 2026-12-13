@@ -2,8 +2,24 @@ package main
 
 import checks "gpma/framework/plugin/dynamic_checks/check"
 
-/*
-@
+func add(x int, y int) int {
+	return x + y
+}
+func inc(x int) int {
+	return x + 1
+}
+func lessOrEqual(x int, y int) bool {
+	return x <= y
+}
+func non_negative(x int) bool {
+	return x >= 0
+}
+func positive(x int) bool {
+	return x > 0
+}
+
+// IncBlockContract increments n under a block contract.
+/*@
 requires non_negative(n);
 ensures positive(\result);
 ensures \result == inc(n);
@@ -33,32 +49,34 @@ func Assertions(n int) int {
 
 func LoopLineAnnotation(n int) int {
 	i := 0
+	checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/comments_fmt/comments_fmt.go", 43, "loop invariant")
+	__variant_before_1 := n - i
 
 	for i < n {
-		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/comments_fmt/comments_fmt.go", 43, "loop invariant")
-		__variant_before_1 := n - i
 		i++
 		checks.CheckAt(0 <= i && i <= n, "../../../samples/projects/comments_fmt/comments_fmt.go", 43, "loop invariant")
 		__variant_after_2 := n - i
 		checks.CheckAt(__variant_after_2 < __variant_before_1, "../../../samples/projects/comments_fmt/comments_fmt.go", 43, "loop variant")
+		__variant_before_1 = __variant_after_2
 	}
 
 	return i
 }
 
-// TODO[GOLDEN]: incorrect golden
+// LoopBlockAnnotation checks two invariants and a decreasing variant.
 func LoopBlockAnnotation(n int) int {
 	i := 0
+	checks.CheckAt(0 <= i, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop invariant")
+	checks.CheckAt(i <= n, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop invariant")
+	__variant_before_3 := n - i
 
 	for i < n {
-		checks.CheckAt(0 <= i, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop invariant")
-		checks.CheckAt(i <= n, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop invariant")
-		__variant_before_1 := n - i
 		i++
 		checks.CheckAt(0 <= i, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop invariant")
 		checks.CheckAt(i <= n, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop invariant")
-		__variant_after_2 := n - i
-		checks.CheckAt(__variant_after_2 < __variant_before_1, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop variant")
+		__variant_after_4 := n - i
+		checks.CheckAt(__variant_after_4 < __variant_before_3, "../../../samples/projects/comments_fmt/comments_fmt.go", 56, "loop variant")
+		__variant_before_3 = __variant_after_4
 	}
 
 	return i

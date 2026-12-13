@@ -1,5 +1,6 @@
 package failure
 
+// BinarySearchWrong incorrectly reports index zero for every match.
 /*@
 requires \forall integer i; (0 <= i) && (i < len(array) - 1) ==> (array[i] <= array[i+1]);
 ensures (ok == 1) ==> (array[idx] == target);

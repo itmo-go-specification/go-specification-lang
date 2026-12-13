@@ -1,7 +1,7 @@
 package notation
 
-/*
-@
+// mayNegate negates x when mode is true.
+/*@
 requires (mode == \true) || (mode == \false);
 assigns \nothing;
 ensures ((!(mode == false)) || (\result == x)) &&

@@ -1,5 +1,6 @@
 package math
 
+// Factorial returns the factorial of n.
 /*@
 requires (n >= 0) && (n <= 12);
 ensures res >= 1;

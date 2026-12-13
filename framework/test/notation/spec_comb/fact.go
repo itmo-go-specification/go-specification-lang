@@ -1,7 +1,7 @@
 package spec_comb
 
-/*
-@
+// fact computes the factorial of n.
+/*@
 requires n >= 0;
 ensures \result >= 1;
 */

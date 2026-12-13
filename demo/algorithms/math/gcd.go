@@ -1,5 +1,6 @@
 package math
 
+// GCD computes the greatest common divisor of a and b recursively.
 /*@
 requires (a >= 0) && (b >= 0);
 ensures res >= 0;
@@ -12,6 +13,7 @@ func GCD(a, b int) (res int) {
 	return GCD(b, a%b)
 }
 
+// GCDIterative computes the greatest common divisor of a and b in a loop.
 /*@
 requires (a >= 0) && (b >= 0);
 ensures res >= 0;

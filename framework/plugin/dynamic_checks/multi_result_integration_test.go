@@ -10,7 +10,7 @@ import (
 func TestMultiResultReturnsPreserveGoSemantics(t *testing.T) {
 	src := `package example
 
-/*@ ensures \\result_0 == 2 && \\result_1 == 1; */
+/*@ ensures \result_0 == 2 && \result_1 == 1; */
 func Swap() (a, b int) {
 	a = 1
 	b = 2
@@ -19,7 +19,7 @@ func Swap() (a, b int) {
 
 func pair() (int, int) { return 1, 2 }
 
-/*@ ensures \\result_0 == 1 && \\result_1 == 2; */
+/*@ ensures \result_0 == 1 && \result_1 == 2; */
 func Pair() (a, b int) { return pair() }
 `
 	path := filepath.Join(t.TempDir(), "input.go")

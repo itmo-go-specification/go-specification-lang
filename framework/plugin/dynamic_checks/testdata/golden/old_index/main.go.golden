@@ -1,0 +1,13 @@
+package main
+
+import checks "gpma/framework/plugin/dynamic_checks/check"
+
+/*@ ensures a[\old(i)] == 7; */
+func preserve(a []int, i int) {
+	__old_i := i
+	defer func() {
+		checks.CheckAt(a[__old_i] == 7, "../../../samples/projects/old_index/main.go", 3, "postcondition")
+	}()
+}
+
+func main() { preserve([]int{7}, 0) }

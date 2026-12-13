@@ -27,7 +27,9 @@ func (c *baseConverter) Convert(expr specir.Expr) ast.Expr {
 // Use for requires and ensures clauses.
 type contractConverter struct {
 	oldVars     map[specir.Expr]*oldVarInfo
-	oldOrder    []specir.Expr
+	oldOrder    []*oldVarInfo
+	oldByName   map[string]*oldVarInfo
+	usedNames   map[string]bool
 	counter     int
 	resultInfos []resultInfo // nil means use __result_N fallback
 	varTypes    map[string]ast.Expr
@@ -45,13 +47,22 @@ type oldVarInfo struct {
 
 func newContractConverter() *contractConverter {
 	return &contractConverter{
-		oldVars:  make(map[specir.Expr]*oldVarInfo),
-		oldOrder: make([]specir.Expr, 0),
-		varTypes: make(map[string]ast.Expr),
+		oldVars:   make(map[specir.Expr]*oldVarInfo),
+		oldByName: make(map[string]*oldVarInfo),
+		usedNames: make(map[string]bool),
+		varTypes:  make(map[string]ast.Expr),
 	}
 }
 
+// SetFuncVarTypes records field types and reserves identifiers that snapshots could shadow.
 func (c *contractConverter) SetFuncVarTypes(funcDecl *ast.FuncDecl) {
+	ast.Inspect(funcDecl, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			c.usedNames[id.Name] = true
+		}
+		return true
+	})
+
 	collect := func(fields *ast.FieldList) {
 		if fields == nil {
 			return
@@ -112,17 +123,26 @@ func (c *contractConverter) CollectOld(expr specir.Expr) {
 func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bool) {
 	specir.Walk(expr, func(e specir.Expr) bool {
 		switch e := e.(type) {
+		case *specir.ExprVar:
+			c.usedNames[e.Name] = true
+		case *specir.ExprCall:
+			c.usedNames[e.Name] = true
 		case *specir.ExprOld:
-			if _, exists := c.oldVars[e.Inner]; !exists {
-				snapshot, indexed := oldSnapshotTarget(e.Inner, boundVars)
-				c.counter++
-				c.oldVars[e.Inner] = &oldVarInfo{
-					name:    fmt.Sprintf("__old_%d", c.counter),
-					expr:    snapshot,
-					indexed: indexed,
-				}
-				c.oldOrder = append(c.oldOrder, e.Inner)
+			if _, exists := c.oldVars[e.Inner]; exists {
+				return false
 			}
+			snapshot, indexed := oldSnapshotTarget(e.Inner, boundVars)
+			info := &oldVarInfo{expr: snapshot, indexed: indexed}
+			// Separate occurrences of the same identifier have distinct IR nodes.
+			if v, ok := e.Inner.(*specir.ExprVar); ok && token.IsIdentifier(v.Name) {
+				if existing := c.oldByName[v.Name]; existing != nil {
+					c.oldVars[e.Inner] = existing
+					return false
+				}
+				c.oldByName[v.Name] = info
+			}
+			c.oldVars[e.Inner] = info
+			c.oldOrder = append(c.oldOrder, info)
 		case *specir.ExprQuantifier:
 			nested := make(map[string]bool, len(boundVars)+len(e.Vars))
 			for name := range boundVars {
@@ -130,6 +150,7 @@ func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bo
 			}
 			for _, variable := range e.Vars {
 				nested[variable.Name] = true
+				c.usedNames[variable.Name] = true
 			}
 			c.collectOld(e.Body, nested)
 			return false
@@ -184,11 +205,20 @@ func replaceIndexRoot(expr specir.Expr, name string) specir.Expr {
 }
 
 func (c *contractConverter) GetOldVars() []*oldVarInfo {
-	result := make([]*oldVarInfo, 0, len(c.oldOrder))
-	for _, expr := range c.oldOrder {
-		result = append(result, c.oldVars[expr])
+	// Allocate names after collecting all clauses, including quantifier binders.
+	for _, info := range c.oldOrder {
+		if info.name != "" {
+			continue
+		}
+		if v, ok := info.expr.(*specir.ExprVar); ok && !info.indexed && token.IsIdentifier(v.Name) {
+			info.name = "__old_" + v.Name
+		}
+		for info.name == "" || c.usedNames[info.name] {
+			info.name = "__old_" + c.newVar()
+		}
+		c.usedNames[info.name] = true
 	}
-	return result
+	return c.oldOrder
 }
 
 func (c *contractConverter) OldSnapshotExpr(info *oldVarInfo) ast.Expr {

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	specir "gpma/framework/gosl/ir"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -73,6 +74,11 @@ func (c *contractConverter) TypeOf(expr specir.Expr) ast.Expr {
 	switch e := expr.(type) {
 	case *specir.ExprVar:
 		return c.varTypes[e.Name]
+	case *specir.ExprResult:
+		if e.Index >= 0 && e.Index < len(c.resultInfos) {
+			return c.resultInfos[e.Index].typ
+		}
+		return nil
 	case *specir.ExprUnary:
 		return c.TypeOf(e.Expr)
 	case *specir.ExprBinary:
@@ -92,7 +98,7 @@ func (c *contractConverter) SetResultInfos(infos []resultInfo) {
 func (c *contractConverter) Convert(expr specir.Expr) ast.Expr {
 	switch e := expr.(type) {
 	case *specir.ExprOld:
-		return c.convertOld(e)
+		return c.convertOld(c, e)
 	case *specir.ExprResult:
 		// If we have resultInfos (named or unnamed), use the resolved name.
 		if c.resultInfos != nil && e.Index >= 0 && e.Index < len(c.resultInfos) {
@@ -123,11 +129,16 @@ func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bo
 				}
 				c.oldOrder = append(c.oldOrder, e.Inner)
 			}
+		case *specir.ExprLet:
+			c.collectOld(e.Value, boundVars)
+			nested := make(map[string]bool, len(boundVars)+1)
+			maps.Copy(nested, boundVars)
+			nested[e.Name] = true
+			c.collectOld(e.Body, nested)
+			return false
 		case *specir.ExprQuantifier:
 			nested := make(map[string]bool, len(boundVars)+len(e.Vars))
-			for name := range boundVars {
-				nested[name] = true
-			}
+			maps.Copy(nested, boundVars)
 			for _, variable := range e.Vars {
 				nested[variable.Name] = true
 			}
@@ -227,14 +238,14 @@ func (c *contractConverter) newVar() string {
 	return strconv.Itoa(c.counter)
 }
 
-func (c *contractConverter) convertOld(old *specir.ExprOld) ast.Expr {
+func (c *contractConverter) convertOld(conv exprConverter, old *specir.ExprOld) ast.Expr {
 	if info, exists := c.oldVars[old.Inner]; exists && info.isDeclared {
 		if info.indexed {
-			return c.Convert(replaceIndexRoot(old.Inner, info.name))
+			return conv.Convert(replaceIndexRoot(old.Inner, info.name))
 		}
 		return &ast.Ident{Name: info.name}
 	}
-	return c.Convert(old.Inner)
+	return conv.Convert(old.Inner)
 }
 
 func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
@@ -290,6 +301,8 @@ func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
 		}
 	case *specir.ExprCall:
 		return convertCall(conv, e)
+	case *specir.ExprLet:
+		return convertLet(conv, e)
 	case *specir.ExprConditional:
 		return convertConditional(conv, e)
 	case *specir.ExprSetMembership:
@@ -509,7 +522,7 @@ func convertCall(conv exprConverter, call *specir.ExprCall) ast.Expr {
 }
 
 func convertConditional(conv exprConverter, cond *specir.ExprConditional) ast.Expr {
-	resultType := conditionalResultType(cond.Then, cond.Else)
+	resultType := conditionalResultType(conv, cond.Then, cond.Else)
 	return &ast.CallExpr{
 		Fun: &ast.FuncLit{
 			Type: &ast.FuncType{
@@ -545,9 +558,9 @@ func convertConditional(conv exprConverter, cond *specir.ExprConditional) ast.Ex
 	}
 }
 
-func conditionalResultType(thenExpr, elseExpr specir.Expr) ast.Expr {
-	thenType := inferredExprType(thenExpr)
-	elseType := inferredExprType(elseExpr)
+func conditionalResultType(conv exprConverter, thenExpr, elseExpr specir.Expr) ast.Expr {
+	thenType := inferredExprType(conv, thenExpr)
+	elseType := inferredExprType(conv, elseExpr)
 	if thenType != "" && thenType == elseType {
 		return &ast.Ident{Name: thenType}
 	}
@@ -556,8 +569,12 @@ func conditionalResultType(thenExpr, elseExpr specir.Expr) ast.Expr {
 	return &ast.InterfaceType{Methods: &ast.FieldList{}}
 }
 
-func inferredExprType(expr specir.Expr) string {
+func inferredExprType(conv exprConverter, expr specir.Expr) string {
 	switch e := expr.(type) {
+	case *specir.ExprCall:
+		if e.Name == "len" || e.Name == "cap" {
+			return "int"
+		}
 	case *specir.ExprLiteral:
 		switch e.Kind {
 		case specir.LitBool:
@@ -569,25 +586,60 @@ func inferredExprType(expr specir.Expr) string {
 		case specir.LitString:
 			return "string"
 		}
+	case *specir.ExprVar, *specir.ExprResult:
+		if resolver, ok := conv.(exprTypeResolver); ok {
+			if typ, ok := resolver.TypeOf(expr).(*ast.Ident); ok {
+				return typ.Name
+			}
+		}
+	case *specir.ExprIndex:
+		if resolver, ok := conv.(exprTypeResolver); ok {
+			if array, ok := resolver.TypeOf(e.Base).(*ast.ArrayType); ok {
+				if elem, ok := array.Elt.(*ast.Ident); ok {
+					return elem.Name
+				}
+			}
+		}
+	case *specir.ExprOld:
+		return inferredExprType(conv, e.Inner)
+	case *specir.ExprLet:
+		if e.IsPredicate {
+			return "bool"
+		}
+		return inferredExprType(newLetScope(conv, e), e.Body)
+	case *specir.ExprQuantifier, *specir.ExprSetMembership, *specir.ExprSetSubset:
+		return "bool"
 	case *specir.ExprUnary:
 		if e.Op == specir.UnaryNot {
 			return "bool"
 		}
-		return inferredExprType(e.Expr)
+		return inferredExprType(conv, e.Expr)
 	case *specir.ExprBinary:
 		switch e.Op {
 		case specir.OpEq, specir.OpNeq, specir.OpLe, specir.OpGe, specir.OpLt, specir.OpGt,
 			specir.OpAnd, specir.OpOr, specir.OpXor, specir.OpImplies:
 			return "bool"
 		default:
-			left := inferredExprType(e.Left)
-			if left == inferredExprType(e.Right) {
+			left := inferredExprType(conv, e.Left)
+			right := inferredExprType(conv, e.Right)
+			if left == right || e.Op == specir.OpShl || e.Op == specir.OpShr {
+				return left
+			}
+			_, leftLiteral := e.Left.(*specir.ExprLiteral)
+			_, rightLiteral := e.Right.(*specir.ExprLiteral)
+			if leftLiteral && rightLiteral && (left == "float64" || right == "float64") {
+				return "float64"
+			}
+			if leftLiteral {
+				return right
+			}
+			if rightLiteral {
 				return left
 			}
 		}
 	case *specir.ExprConditional:
-		thenType := inferredExprType(e.Then)
-		if thenType == inferredExprType(e.Else) {
+		thenType := inferredExprType(conv, e.Then)
+		if thenType == inferredExprType(conv, e.Else) {
 			return thenType
 		}
 	}

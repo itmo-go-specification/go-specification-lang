@@ -22,6 +22,9 @@ func Walk(expr Expr, visitor Visitor) {
 		for _, arg := range e.Args {
 			Walk(arg, visitor)
 		}
+	case *ExprLet:
+		Walk(e.Value, visitor)
+		Walk(e.Body, visitor)
 	case *ExprConditional:
 		Walk(e.Cond, visitor)
 		Walk(e.Then, visitor)

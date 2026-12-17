@@ -69,6 +69,12 @@ func formatExpr(sb *strings.Builder, e Expr) {
 			formatExpr(sb, a)
 		}
 		sb.WriteString(")")
+	case *ExprLet:
+		sb.WriteString(`(\let ` + t.Name + " = ")
+		formatExpr(sb, t.Value)
+		sb.WriteString("; ")
+		formatExpr(sb, t.Body)
+		sb.WriteString(")")
 	case *ExprConditional:
 		sb.WriteString("(")
 		formatExpr(sb, t.Cond)

@@ -45,6 +45,9 @@ type exprJSON struct {
 	Right *exprJSON   `json:"right,omitempty"`
 	Args  []*exprJSON `json:"args,omitempty"`
 
+	// Local binding
+	IsPredicate bool `json:"isPredicate,omitempty"`
+
 	// Conditional
 	Cond *exprJSON `json:"cond,omitempty"`
 	Then *exprJSON `json:"then,omitempty"`
@@ -150,6 +153,19 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Span: t.GetSpan(),
 			Name: t.Name,
 			Args: args,
+		}, nil
+	case *ExprLet:
+		value, err := marshalExpr(t.Value)
+		if err != nil {
+			return nil, err
+		}
+		body, err := marshalExpr(t.Body)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{
+			Kind: "let", Span: t.GetSpan(), Name: t.Name,
+			Expr: value, Body: body, IsPredicate: t.IsPredicate,
 		}, nil
 	case *ExprConditional:
 		c, err := marshalExpr(t.Cond)
@@ -312,6 +328,19 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			BaseExpr: BaseExpr{Span: j.Span},
 			Name:     j.Name,
 			Args:     args,
+		}, nil
+	case "let":
+		value, err := unmarshalExpr(j.Expr)
+		if err != nil {
+			return nil, err
+		}
+		body, err := unmarshalExpr(j.Body)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprLet{
+			BaseExpr: BaseExpr{Span: j.Span}, Name: j.Name,
+			Value: value, Body: body, IsPredicate: j.IsPredicate,
 		}, nil
 	case "cond":
 		c, err := unmarshalExpr(j.Cond)

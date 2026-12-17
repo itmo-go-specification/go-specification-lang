@@ -147,6 +147,11 @@ func oldSnapshotTarget(expr specir.Expr, boundVars map[string]bool) (specir.Expr
 	for {
 		index, ok := root.(*specir.ExprIndex)
 		if !ok {
+			// For \valid{Pre}(a[i]), snapshot a before i enters scope.
+			if call, ok := root.(*specir.ExprCall); ok && len(call.Args) == 1 && memoryResultType(call.Name) != "" {
+				root = call.Args[0]
+				continue
+			}
 			break
 		}
 		if mentionsVars(index.Index, boundVars) {
@@ -176,6 +181,11 @@ func mentionsVars(expr specir.Expr, names map[string]bool) bool {
 func replaceIndexRoot(expr specir.Expr, name string) specir.Expr {
 	index, ok := expr.(*specir.ExprIndex)
 	if !ok {
+		if call, ok := expr.(*specir.ExprCall); ok {
+			replaced := *call
+			replaced.Args = []specir.Expr{replaceIndexRoot(call.Args[0], name)}
+			return &replaced
+		}
 		return &specir.ExprVar{BaseExpr: specir.BaseExpr{Span: expr.GetSpan()}, Name: name}
 	}
 	replaced := *index
@@ -228,6 +238,16 @@ func (c *contractConverter) convertOld(old *specir.ExprOld) ast.Expr {
 }
 
 func convertExpr(conv exprConverter, expr specir.Expr) ast.Expr {
+	// Go rejects nil == nil and nil != nil.
+	if cmp, ok := expr.(*specir.ExprBinary); ok && isNull(cmp.Left) && isNull(cmp.Right) {
+		switch cmp.Op {
+		case specir.OpEq:
+			return ast.NewIdent("true")
+		case specir.OpNeq:
+			return ast.NewIdent("false")
+		}
+	}
+
 	switch e := expr.(type) {
 	case *specir.ExprLiteral:
 		return convertLiteral(e)
@@ -339,8 +359,15 @@ func convertSetSubset(conv exprConverter, subset *specir.ExprSetSubset) ast.Expr
 	return condition
 }
 
+func isNull(expr specir.Expr) bool {
+	lit, ok := expr.(*specir.ExprLiteral)
+	return ok && lit.Kind == specir.LitNull
+}
+
 func convertLiteral(lit *specir.ExprLiteral) ast.Expr {
 	switch lit.Kind {
+	case specir.LitNull:
+		return ast.NewIdent("nil")
 	case specir.LitBool:
 		if lit.Bool {
 			return &ast.Ident{Name: "true"}
@@ -437,10 +464,43 @@ func convertBinaryOp(op specir.BinaryOp) token.Token {
 	}
 }
 
+const (
+	validName       = `\valid`
+	validReadName   = `\valid_read`
+	initializedName = `\initialized`
+	separatedName   = `\separated`
+	lengthName      = `\length`
+)
+
+func memoryResultType(name string) string {
+	switch name {
+	case validName, validReadName, initializedName, separatedName:
+		return "bool"
+	case lengthName:
+		return "int"
+	}
+	return ""
+}
+
 func convertCall(conv exprConverter, call *specir.ExprCall) ast.Expr {
 	args := make([]ast.Expr, len(call.Args))
 	for i, arg := range call.Args {
 		args[i] = conv.Convert(arg)
+	}
+	switch call.Name {
+	case validName, validReadName, initializedName:
+		// In safe Go, non-nil pointers refer to initialized storage.
+		if isNull(call.Args[0]) {
+			return ast.NewIdent("false")
+		}
+		return &ast.BinaryExpr{X: args[0], Op: token.NEQ, Y: ast.NewIdent("nil")}
+	case lengthName:
+		return &ast.CallExpr{Fun: ast.NewIdent("len"), Args: args}
+	case separatedName:
+		return &ast.CallExpr{
+			Fun:  &ast.SelectorExpr{X: ast.NewIdent("checks"), Sel: ast.NewIdent("Separated")},
+			Args: args,
+		}
 	}
 	return &ast.CallExpr{
 		Fun:  &ast.Ident{Name: call.Name},
@@ -530,6 +590,9 @@ func inferredExprType(expr specir.Expr) string {
 		if thenType == inferredExprType(e.Else) {
 			return thenType
 		}
+	}
+	if call, ok := expr.(*specir.ExprCall); ok {
+		return memoryResultType(call.Name)
 	}
 	return ""
 }

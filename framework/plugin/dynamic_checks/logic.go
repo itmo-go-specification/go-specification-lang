@@ -28,6 +28,7 @@ func applyLogicPass(astData *data.ASTData) bool {
 	sort.Strings(names)
 
 	var generated []ast.Decl
+	needsChecks := false
 	for _, name := range names {
 		decl := astData.Spec.LogicDecls[name]
 		if decl == nil || decl.Body == nil {
@@ -41,11 +42,21 @@ func applyLogicPass(astData *data.ASTData) bool {
 		}
 
 		generated = append(generated, logicFuncDecl(decl))
+		// \separated needs the checks import even without CheckAt.
+		specir.Walk(decl.Body, func(e specir.Expr) bool {
+			if call, ok := e.(*specir.ExprCall); ok && call.Name == separatedName {
+				needsChecks = true
+			}
+			return !needsChecks
+		})
 		existing[decl.Name] = struct{}{}
 	}
 
 	if len(generated) == 0 {
 		return false
+	}
+	if needsChecks {
+		addImport(astData.File)
 	}
 
 	insertAt := 0

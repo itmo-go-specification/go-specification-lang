@@ -34,6 +34,8 @@ func formatExpr(sb *strings.Builder, e Expr) {
 			fmt.Fprintf(sb, "%g", t.Float)
 		case LitString:
 			fmt.Fprintf(sb, "%q", t.Str)
+		case LitNull:
+			sb.WriteString("\\null")
 		}
 	case *ExprVar:
 		sb.WriteString(t.Name)

@@ -19,9 +19,10 @@ const (
 	LitReal
 	LitString
 	LitFloat
+	LitNull
 )
 
-// ExprLiteral - \true, \false, numbers, strings
+// ExprLiteral - \true, \false, \null, numbers, strings
 type ExprLiteral struct {
 	BaseExpr
 	Kind  LiteralKind

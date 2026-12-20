@@ -524,6 +524,14 @@ func (b *ACSLBuilder) VisitParentheses_term(ctx *acsl.Parentheses_termContext) i
 	return b.termToExpr(ctx.Term())
 }
 
+func (b *ACSLBuilder) VisitCast_term(ctx *acsl.Cast_termContext) interface{} {
+	return &specir.ExprCast{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Type:     b.typeExprFromContext(ctx.Type_expr()),
+		Expr:     b.termToExpr(ctx.Term()),
+	}
+}
+
 // a[i]
 func (b *ACSLBuilder) VisitArray_access_term(ctx *acsl.Array_access_termContext) interface{} {
 	log.Debug("VisitArray_access_term text:", ctx.GetText())

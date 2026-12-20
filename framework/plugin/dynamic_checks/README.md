@@ -44,6 +44,29 @@ requires x >= 0 && x < n;
 func Get(a []int, x, n int) int { ... }
 ```
 
+#### Проверки памяти и длины
+
+```go
+/*@
+requires \valid(p) && \valid_read(q);
+requires \initialized(p);
+requires \separated(p, q);
+requires \length(a) > 0;
+ensures \result != \null;
+*/
+func first(p, q *int, a []int) *int { return &a[0] }
+```
+
+Для обычных указателей Go предикаты `\valid(p)`, `\valid_read(p)` и
+`\initialized(p)` проверяют `p != nil`. Go инициализирует переменные,
+в том числе нулевым значением. Указатели, полученные через `unsafe`,
+могут нарушать эти гарантии.
+
+`\separated(p, q, ...)` требует, чтобы все указатели были ненулевыми
+и области памяти, на которые они указывают, попарно не пересекались.
+Поддерживаются отдельные указатели без диапазонов адресов.
+`\null` соответствует `nil`, а `\length(a)` вычисляет `len(a)`.
+
 #### `ensures` — постусловие
 
 Условие, которое должно быть истинным при возврате из функции.
@@ -355,12 +378,17 @@ func DivMod(a, b int) (int, int) {
     checks.CheckAt(b != 0, "divmod.go", 2, "precondition")
     var __result_0 int
     var __result_1 int
-    defer checks.CheckAt(__result_0 == a/b, "divmod.go", 3, "postcondition")
-    defer checks.CheckAt(__result_1 == a%b, "divmod.go", 4, "postcondition")
-    defer checks.CheckAt(__result_0*b+__result_1 == a, "divmod.go", 5, "postcondition")
+    defer func() {
+        checks.CheckAt(__result_0 == a/b, "divmod.go", 3, "postcondition")
+    }()
+    defer func() {
+        checks.CheckAt(__result_1 == a%b, "divmod.go", 4, "postcondition")
+    }()
+    defer func() {
+        checks.CheckAt(__result_0*b+__result_1 == a, "divmod.go", 5, "postcondition")
+    }()
     {
-        __result_0 = a / b
-        __result_1 = a % b
+        __result_0, __result_1 = a/b, a%b
         return __result_0, __result_1
     }
 }
@@ -388,7 +416,9 @@ func MinMax(a []int) (min, max int) {
 ```go
 func MinMax(a []int) (min, max int) {
     checks.CheckAt(len(a) > 0, "minmax.go", 2, "precondition")
-    defer checks.CheckAt(min <= max, "minmax.go", 3, "postcondition")
+    defer func() {
+        checks.CheckAt(min <= max, "minmax.go", 3, "postcondition")
+    }()
     min, max = a[0], a[0]
     for _, v := range a[1:] {
         if v < min { min = v }
@@ -402,6 +432,10 @@ func MinMax(a []int) (min, max int) {
 > - `var` объявления не генерируются — Go уже объявил `min` и `max`
 > - `\result_0` → `min`, `\result_1` → `max`
 > - Голый `return` остаётся без изменений
+
+Для именованных результатов `(x, y int)` плагин преобразует `return y, x` в `{ x, y = y, x; return }`.
+Go вычисляет обе правые части до записи в `x` и `y`, поэтому обмен сохраняет исходные значения.
+Если один вызов возвращает оба результата, `return pair()` превращается в `{ x, y = pair(); return }`.
 
 ### Функция с `\old`
 

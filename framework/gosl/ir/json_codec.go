@@ -35,6 +35,9 @@ type exprJSON struct {
 	// Var / Call
 	Name string `json:"name,omitempty"`
 
+	// Cast
+	CastType *TypeExpr `json:"castType,omitempty"`
+
 	// Unary / Binary
 	UnaryOp  UnaryOp  `json:"unaryOp,omitempty"`
 	BinaryOp BinaryOp `json:"binaryOp,omitempty"`
@@ -44,6 +47,9 @@ type exprJSON struct {
 	Left  *exprJSON   `json:"left,omitempty"`
 	Right *exprJSON   `json:"right,omitempty"`
 	Args  []*exprJSON `json:"args,omitempty"`
+
+	// Local binding
+	IsPredicate bool `json:"isPredicate,omitempty"`
 
 	// Conditional
 	Cond *exprJSON `json:"cond,omitempty"`
@@ -94,6 +100,12 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			return nil, err
 		}
 		return &exprJSON{Kind: "selector", Span: t.GetSpan(), Expr: base, Name: t.Field}, nil
+	case *ExprCast:
+		inner, err := marshalExpr(t.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "cast", Span: t.GetSpan(), CastType: &t.Type, Expr: inner}, nil
 	case *ExprUnary:
 		inner, err := marshalExpr(t.Expr)
 		if err != nil {
@@ -150,6 +162,19 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Span: t.GetSpan(),
 			Name: t.Name,
 			Args: args,
+		}, nil
+	case *ExprLet:
+		value, err := marshalExpr(t.Value)
+		if err != nil {
+			return nil, err
+		}
+		body, err := marshalExpr(t.Body)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{
+			Kind: "let", Span: t.GetSpan(), Name: t.Name,
+			Expr: value, Body: body, IsPredicate: t.IsPredicate,
 		}, nil
 	case *ExprConditional:
 		c, err := marshalExpr(t.Cond)
@@ -260,6 +285,15 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			return nil, err
 		}
 		return &ExprSelector{BaseExpr: BaseExpr{Span: j.Span}, Expr: base, Field: j.Name}, nil
+	case "cast":
+		if j.CastType == nil || j.Expr == nil {
+			return nil, fmt.Errorf("cast requires a type and an operand")
+		}
+		inner, err := unmarshalExpr(j.Expr)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprCast{BaseExpr: BaseExpr{Span: j.Span}, Type: *j.CastType, Expr: inner}, nil
 	case "unary":
 		inner, err := unmarshalExpr(j.Expr)
 		if err != nil {
@@ -312,6 +346,19 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			BaseExpr: BaseExpr{Span: j.Span},
 			Name:     j.Name,
 			Args:     args,
+		}, nil
+	case "let":
+		value, err := unmarshalExpr(j.Expr)
+		if err != nil {
+			return nil, err
+		}
+		body, err := unmarshalExpr(j.Body)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprLet{
+			BaseExpr: BaseExpr{Span: j.Span}, Name: j.Name,
+			Value: value, Body: body, IsPredicate: j.IsPredicate,
 		}, nil
 	case "cond":
 		c, err := unmarshalExpr(j.Cond)

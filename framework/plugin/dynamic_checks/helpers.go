@@ -121,7 +121,7 @@ func createResultDeclarations(infos []resultInfo) []ast.Stmt {
 //
 // For unnamed returns:
 //
-//	return v0, v1  →  { tmp0, tmp1 = v0, v1; return tmp0, tmp1 }
+//	return v0, v1  →  { __result_0, __result_1 = v0, v1; return __result_0, __result_1 }
 //
 // For named returns:
 //
@@ -183,7 +183,7 @@ func replaceReturnsInNestedBlocks(stmt ast.Stmt, infos []resultInfo) {
 	}
 }
 
-// createResultReturnBlock assigns the return expressions to the resolved result names.
+// createResultReturnBlock assigns all results at once before returning.
 func createResultReturnBlock(ret *ast.ReturnStmt, infos []resultInfo) *ast.BlockStmt {
 	n := len(infos)
 	stmts := make([]ast.Stmt, 0, 2)

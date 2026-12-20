@@ -42,6 +42,22 @@ func main() { increment(7) }
 	}
 }
 
+func TestMultiResultSwapAtRuntime(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+/*@ ensures \true; */
+func swap() (x, y int) { x, y = 1, 2; return y, x }
+func main() {
+	x, y := swap()
+	if x != 2 || y != 1 {
+		panic("return values changed")
+	}
+}
+`)
+	if err != nil {
+		t.Fatalf("instrumented swap failed: %v\n%s", err, output)
+	}
+}
+
 func TestMultiResultReturnsPreserveGoSemantics(t *testing.T) {
 	src := `package example
 

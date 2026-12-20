@@ -218,3 +218,32 @@ func runInstrumentedProgram(t *testing.T, source string) (string, error) {
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }
+
+func TestTrailingAssertLetUsesLocalTypes(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+func main() {
+	x := 1
+	/*@ assert (\let n = x; n + 1) > x; */
+	{
+		x := int64(2)
+		_ = x
+		/*@ assert (\let n = x; n + 1) > x; */
+	}
+	switch x {
+	case 1:
+		x := int32(3)
+		_ = x
+		/*@ assert (\let n = x; n + 1) > x; */
+	}
+	select {
+	default:
+		x := uint64(4)
+		_ = x
+		/*@ assert (\let n = x; n + 1) > x; */
+	}
+}
+`)
+	if err != nil {
+		t.Fatalf("trailing assertions with local types failed: %v\n%s", err, output)
+	}
+}

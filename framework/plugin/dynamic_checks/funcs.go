@@ -19,12 +19,7 @@ func applyContractPass(astData *data.ASTData, strictMode bool) bool {
 			return true
 		}
 
-		info := astData.TryGetNodeInfo(funcDecl)
-		if info == nil || info.FuncContract == nil {
-			return true
-		}
-
-		if applyContractToFunc(funcDecl, info.FuncContract, packageVars, strictMode) {
+		if applyContractToFunc(astData, funcDecl, packageVars, strictMode) {
 			modified = true
 		}
 
@@ -34,7 +29,12 @@ func applyContractPass(astData *data.ASTData, strictMode bool) bool {
 	return modified
 }
 
-func applyContractToFunc(funcDecl *ast.FuncDecl, contract *specir.FuncContract, packageVars []string, strictMode bool) bool {
+func applyContractToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl, packageVars []string, strictMode bool) bool {
+	info := astData.TryGetNodeInfo(funcDecl)
+	if info == nil || info.FuncContract == nil {
+		return false
+	}
+	contract := info.FuncContract
 	conv := newContractConverter()
 	conv.SetFuncVarTypes(funcDecl)
 
@@ -127,7 +127,7 @@ func applyContractToFunc(funcDecl *ast.FuncDecl, contract *specir.FuncContract, 
 	// We inject result variables only when there are ensures clauses.
 	var resultInfos []resultInfo
 	if hasEnsures && funcDecl.Type.Results != nil {
-		resultInfos = collectResultInfos(funcDecl)
+		resultInfos = collectResultInfos(astData, funcDecl)
 	}
 	hasResultVars := len(resultInfos) > 0
 

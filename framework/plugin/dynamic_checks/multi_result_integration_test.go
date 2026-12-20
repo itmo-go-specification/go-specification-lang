@@ -42,6 +42,71 @@ func main() { increment(7) }
 	}
 }
 
+func TestResultNamesAvoidSpecOnlyReferences(t *testing.T) {
+	t.Run("global in postcondition", func(t *testing.T) {
+		const source = `package main
+var __result_0 = 10
+/*@ ensures \result == __result_0; */
+func f() int { return 5 }
+func main() { f() }
+`
+		output, err := runInstrumentedProgram(t, source)
+		if err == nil || !strings.Contains(output, "input.go:3: postcondition") {
+			t.Fatalf("expected comparison with the global value to fail: %v\n%s", err, output)
+		}
+		output, err = runInstrumentedProgram(t, strings.Replace(source, "return 5", "return 10", 1))
+		if err != nil {
+			t.Fatalf("matching global value should pass: %v\n%s", err, output)
+		}
+	})
+
+	t.Run("dereferenced global", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+var value = 10
+var __result_0 = &value
+/*@ ensures \result == *__result_0; */
+func f() int { return 10 }
+func main() { f() }
+`)
+		if err != nil {
+			t.Fatalf("expected to dereference the global pointer: %v\n%s", err, output)
+		}
+	})
+
+	t.Run("multiple results in behavior", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+var __result_0, __result_2 = 10, 20
+/*@
+behavior positive:
+    assumes x > 0;
+    ensures \result_0 == __result_2 && \result_1 == __result_0;
+*/
+func pair(x int) (int, int) { return 20, 10 }
+func main() { pair(1) }
+`)
+		if err != nil {
+			t.Fatalf("unexpected result mapping: %v\n%s", err, output)
+		}
+	})
+
+	t.Run("loop invariant", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+var __result_0 = 10
+/*@ ensures \result == 1; */
+func f() int {
+	i := 0
+	/*@ loop invariant __result_0 == 10; */
+	for i < 1 { i++ }
+	return i
+}
+func main() { f() }
+`)
+		if err != nil {
+			t.Fatalf("loop invariant should see the global value: %v\n%s", err, output)
+		}
+	})
+}
+
 func TestMultiResultSwapAtRuntime(t *testing.T) {
 	output, err := runInstrumentedProgram(t, `package main
 /*@ ensures \true; */

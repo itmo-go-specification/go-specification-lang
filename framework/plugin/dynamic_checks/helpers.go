@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"regexp"
 	"strings"
 
+	"gpma/framework/data"
 	specir "gpma/framework/gosl/ir"
 )
 
@@ -39,7 +41,7 @@ type resultInfo struct {
 }
 
 // collectResultInfos keeps result positions independent of generated name suffixes.
-func collectResultInfos(funcDecl *ast.FuncDecl) []resultInfo {
+func collectResultInfos(astData *data.ASTData, funcDecl *ast.FuncDecl) []resultInfo {
 	if funcDecl.Type.Results == nil {
 		return nil
 	}
@@ -60,15 +62,7 @@ func collectResultInfos(funcDecl *ast.FuncDecl) []resultInfo {
 		return infos
 	}
 
-	// A temporary must neither shadow a reference nor be shadowed at a return.
-	used := make(map[string]bool)
-	ast.Inspect(funcDecl, func(node ast.Node) bool {
-		if id, ok := node.(*ast.Ident); ok && strings.HasPrefix(id.Name, "__result_") {
-			used[id.Name] = true
-		}
-		return true
-	})
-
+	used := usedResultNames(astData, funcDecl)
 	for i, suffix := 0, 0; i < len(infos); suffix++ {
 		name := resultVarName(suffix)
 		if !used[name] {
@@ -79,9 +73,76 @@ func collectResultInfos(funcDecl *ast.FuncDecl) []resultInfo {
 	return infos
 }
 
+// The front end can store a whole expression such as *__result_0 in ExprVar.
+var resultNamePattern = regexp.MustCompile(`\b__result_[0-9]+\b`)
+
+// Specifications can reference names that never appear in the Go AST.
+// Only reserve names from this function and the annotations bound to it.
+func usedResultNames(astData *data.ASTData, funcDecl *ast.FuncDecl) map[string]bool {
+	used := make(map[string]bool)
+	reserve := func(name string) {
+		if strings.HasPrefix(name, "__result_") {
+			used[name] = true
+		}
+	}
+	visit := func(expr specir.Expr) bool {
+		switch e := expr.(type) {
+		case *specir.ExprVar:
+			for _, name := range resultNamePattern.FindAllString(e.Name, -1) {
+				used[name] = true
+			}
+		case *specir.ExprCall:
+			reserve(e.Name)
+		case *specir.ExprCast:
+			reserve(e.Type.Name)
+		case *specir.ExprLet:
+			reserve(e.Name)
+		case *specir.ExprQuantifier:
+			for _, v := range e.Vars {
+				reserve(v.Name)
+			}
+		}
+		return true
+	}
+	clauses := func(assigns specir.LocationSet, groups ...[]specir.NamedPredicate) {
+		for _, name := range assigns.Vars {
+			reserve(name)
+		}
+		for _, group := range groups {
+			for _, clause := range group {
+				specir.Walk(clause.Expr, visit)
+			}
+		}
+	}
+	for node := range ast.Preorder(funcDecl) {
+		if id, ok := node.(*ast.Ident); ok {
+			reserve(id.Name)
+			continue
+		}
+		info := astData.TryGetNodeInfo(node)
+		if info == nil {
+			continue
+		}
+		if c := info.FuncContract; c != nil {
+			clauses(c.Assigns, c.Requires, c.Ensures)
+			for _, b := range c.Behaviors {
+				clauses(b.Assigns, b.Assumes, b.Requires, b.Ensures)
+			}
+		}
+		for _, a := range info.Asserts {
+			specir.Walk(a.Assertion.Expr, visit)
+		}
+		if loop := info.LoopSpec; loop != nil {
+			clauses(loop.Assigns, loop.Invariants)
+			specir.Walk(loop.Variant, visit)
+		}
+	}
+	return used
+}
+
 // resultCount returns the total number of individual return values for a function.
 func resultCount(funcDecl *ast.FuncDecl) int {
-	return len(collectResultInfos(funcDecl))
+	return funcDecl.Type.Results.NumFields()
 }
 
 // resultVarName returns a candidate name for a temporary.

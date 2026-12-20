@@ -247,3 +247,102 @@ func main() {
 		t.Fatalf("trailing assertions with local types failed: %v\n%s", err, output)
 	}
 }
+
+func TestTrailingAssertAfterTermination(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{"return", `package main
+func f() int {
+	return 1
+	/*@ assert \false; */
+}
+func main() { println(f()) }
+`},
+		{"unreachable snapshot", `package main
+func f(x int) int {
+	/*@ assert x > 0; */
+	return x
+	/*@ assert \at(x, Pre) == 0; */
+}
+func main() { println(f(1)) }
+`},
+		{"fallthrough", `package main
+func main() {
+	switch 1 {
+	case 1:
+		/*@ assert \true; */
+		fallthrough
+		/*@ assert \false; */
+	case 2:
+		println(1)
+	}
+}
+`},
+		{"terminating branches", `package main
+func f(x int) int {
+	switch x {
+	case 1:
+		if x > 0 { return 1 } else { return 0 }
+		/*@ assert \false; */
+	default:
+		return 0
+	}
+	/*@ assert \false; */
+}
+func main() { println(f(1)) }
+`},
+		{"function literal", `package main
+func main() {
+	f := func() int {
+		return 1
+		/*@ assert \false; */
+	}
+	println(f())
+}
+`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := runInstrumentedProgram(t, tt.source)
+			if err != nil || strings.TrimSpace(output) != "1" {
+				t.Fatalf("expected the program to print 1: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
+func TestReachableAssertInResultFunction(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+func f(x int) int {
+	if x > 0 {
+		/*@ assert \false; */
+	}
+	return 1
+	/*@ assert \false; */
+}
+func main() { f(1) }
+`)
+	if err == nil || !strings.Contains(output, "input.go:4: assertion") {
+		t.Fatalf("expected the reachable assertion to fail: %v\n%s", err, output)
+	}
+}
+
+func TestAssertBeforeFallthrough(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+func main() {
+	switch 1 {
+	case 1:
+		/*@ assert \false; */
+		fallthrough
+		/*@ assert \false; */
+	case 2:
+		println(2)
+	}
+}
+`)
+	if err == nil || !strings.Contains(output, "input.go:5: assertion") {
+		t.Fatalf("expected the check before fallthrough to fail: %v\n%s", err, output)
+	}
+}

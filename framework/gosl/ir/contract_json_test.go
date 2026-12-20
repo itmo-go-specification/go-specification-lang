@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestFuncContractJSONRoundTripBehaviorClauses(t *testing.T) {
+	original := FuncContract{BehaviorClauses: []BehaviorClause{
+		{Kind: BehaviorComplete, Span: Span{Start: 10, End: 29}},
+		{Kind: BehaviorDisjoint, Names: []string{"left", "right"}, Span: Span{Start: 30, End: 61}},
+	}}
+	data, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded FuncContract
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded.BehaviorClauses, original.BehaviorClauses) {
+		t.Fatalf("behavior clauses were not preserved: %+v", decoded.BehaviorClauses)
+	}
+}
+
 func TestLetJSONRoundTrip(t *testing.T) {
 	expr := &ExprLet{
 		Name: "ok", IsPredicate: true,

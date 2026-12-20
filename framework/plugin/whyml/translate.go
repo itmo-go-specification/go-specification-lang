@@ -92,6 +92,7 @@ type translator struct {
 
 	diags      []Diagnostic
 	exceptions []string
+	goals      []string
 	funcNames  map[*types.Func]string
 	globalUsed map[string]bool
 
@@ -336,6 +337,12 @@ func (t *translator) module() string {
 	}
 	for _, l := range logic {
 		sb.WriteString(indentLines(l, "  "))
+		sb.WriteString("\n")
+	}
+	for _, goal := range t.goals {
+		sb.WriteString(indentLines(goal, "  "))
+	}
+	if len(t.goals) > 0 {
 		sb.WriteString("\n")
 	}
 	for _, b := range bodies {

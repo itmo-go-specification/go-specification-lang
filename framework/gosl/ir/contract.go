@@ -47,6 +47,20 @@ type Behavior struct {
 	Assigns  LocationSet      `json:"assigns"`
 }
 
+type BehaviorClauseKind string
+
+const (
+	BehaviorComplete BehaviorClauseKind = "complete"
+	BehaviorDisjoint BehaviorClauseKind = "disjoint"
+)
+
+// BehaviorClause applies to all named behaviors when Names is empty.
+type BehaviorClause struct {
+	Kind  BehaviorClauseKind `json:"kind"`
+	Names []string           `json:"names,omitempty"`
+	Span  Span               `json:"span"`
+}
+
 // ===== GOSL (ACSL) Contract type =====
 // requires valid: \valid_read(a + (0..n-1));
 // ensures bound: 0 <= \result <= n;
@@ -63,9 +77,10 @@ type FuncContract struct {
 	StartPos Position
 	EndPos   Position
 
-	Requires  []NamedPredicate
-	Ensures   []NamedPredicate
-	Behaviors []Behavior
+	Requires        []NamedPredicate
+	Ensures         []NamedPredicate
+	Behaviors       []Behavior
+	BehaviorClauses []BehaviorClause
 
 	// assigns locations. Ex: assigns \nothing;
 	Assigns LocationSet

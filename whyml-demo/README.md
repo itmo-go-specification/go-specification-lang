@@ -104,6 +104,35 @@ predicates over slices:
 | `permutation_range(a,b,l,u)` | `permut_sub a b l u`                        |
 | `exchange(a, b, i, j)`       | `exchange a b i j`                          |
 
+### Named behaviors
+
+A behavior applies when all its `assumes` predicates hold at function entry.
+Without `assumes` it always applies. Each active behavior contributes its
+own `requires` and `ensures` clauses.
+
+```go
+/*@
+behavior negative:
+    assumes x < 0;
+    ensures \result == 0;
+behavior nonnegative:
+    assumes x >= 0;
+    ensures \result == x;
+complete behaviors;
+disjoint behaviors negative, nonnegative;
+*/
+func clamp(x int) int {
+    if x < 0 { return 0 }
+    return x
+}
+```
+
+`complete behaviors` asks Why3 to prove that at least one selected behavior
+applies. `disjoint behaviors` asks it to prove that no two selected behaviors
+apply together. Both clauses accept a comma-separated list of names and
+default to all named behaviors. Only the function's global `requires` restrict
+the inputs for these proofs.
+
 ## Go vs WhyML semantics
 
 The translation keeps the Go semantics where the two languages differ:

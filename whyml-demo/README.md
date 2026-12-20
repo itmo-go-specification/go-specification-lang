@@ -69,6 +69,32 @@ predicates over slices:
 | `permutation_range(a,b,l,u)` | `permut_sub a b l u`                        |
 | `exchange(a, b, i, j)`       | `exchange a b i j`                          |
 
+Контракты операторов поддерживают досрочные выходы `breaks`, `continues` и
+`returns`. Предикат проверяется, когда соответствующий переход покидает
+аннотированный оператор. Например:
+
+```go
+func find(a []int, v int) int {
+    /*@ loop invariant 0 <= i <= len(a); loop variant len(a) - i; */
+    for i := 0; i < len(a); i++ {
+        /*@ returns \result == i; continues a[i] != v; */
+        {
+            if a[i] != v { continue }
+            return i
+        }
+    }
+    return -1
+}
+```
+
+Переход `break`, адресованный циклу или `switch` внутри аннотированного
+оператора, считается внутренним. Постусловие `continues` проверяется до
+выполнения шага цикла. В `returns` доступны `\result` и `\result_N`.
+В постусловиях оператора `\old` обозначает состояние при входе в него.
+В таком контракте поддерживаются также `requires`, `ensures` и именованные `behavior`, условия
+`assumes` которых вычисляются при входе в оператор. Селекторы `for`, клозы
+полноты поведений и другие клозы контрактов операторов пока не поддерживаются.
+
 ## Go vs WhyML semantics
 
 The translation keeps the Go semantics where the two languages differ:

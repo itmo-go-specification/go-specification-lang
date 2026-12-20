@@ -91,5 +91,20 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		astData.NodeInfo[stmt].Asserts = append(astData.NodeInfo[stmt].Asserts, assertSection)
 	}
 
+	for _, contract := range spec.StatementContracts {
+		nearestNode, _ := sort.Find(len(nodes), func(i int) int {
+			return contract.Span.End - astData.FileSet.Position(nodes[i].Pos()).Offset
+		})
+		if nearestNode == len(nodes) {
+			return nil, fmt.Errorf("not matched node for statement contract at %s:%d", contract.StartPos.File, contract.StartPos.Line)
+		}
+		stmt, ok := nodes[nearestNode].(ast.Stmt)
+		if !ok {
+			return nil, fmt.Errorf("matched node for statement contract at %s:%d is not a statement", contract.StartPos.File, contract.StartPos.Line)
+		}
+		info := astData.GetNodeInfo(stmt)
+		info.StatementContracts = append(info.StatementContracts, contract)
+	}
+
 	return astData, nil
 }

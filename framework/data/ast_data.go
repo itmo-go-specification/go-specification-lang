@@ -6,12 +6,12 @@ import (
 	specir "gpma/framework/gosl/ir"
 )
 
-// For now gpma ir supports only function contracts and loop specs
 type AdditionalInfo struct {
-	Data         map[string]interface{}
-	FuncContract *specir.FuncContract
-	LoopSpec     *specir.LoopSpec
-	Asserts      []*specir.AssertSpec
+	Data               map[string]interface{}
+	FuncContract       *specir.FuncContract
+	LoopSpec           *specir.LoopSpec
+	StatementContracts []*specir.StatementContract
+	Asserts            []*specir.AssertSpec
 }
 
 func NewAdditionalInfo() *AdditionalInfo {

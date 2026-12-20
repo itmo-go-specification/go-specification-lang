@@ -30,11 +30,6 @@ func (b *ACSLBuilder) VisitAssertion(ctx *acsl.AssertionContext) interface{} {
 	return b.parseNamedPred(ctx.Pred())
 }
 
-func (b *ACSLBuilder) VisitAcsl_comment_statement_contract(ctx *acsl.Acsl_comment_statement_contractContext) interface{} {
-	log.Debugln("[ACSLBuilder] statement contract (stub)", "Text:", ctx.GetText())
-	return nil
-}
-
 // Function contract: requires/ensures/assigns
 func (b *ACSLBuilder) VisitFunction_contract(ctx *acsl.Function_contractContext) interface{} {
 	log.Debugln("VisitFunction_contract text:", ctx.GetText())

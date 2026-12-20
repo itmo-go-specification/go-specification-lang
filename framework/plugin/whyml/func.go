@@ -45,15 +45,16 @@ type target struct {
 }
 
 type funcState struct {
-	decl     *funcDecl
-	vars     map[types.Object]*varInfo
-	used     map[string]bool
-	scope    *scope
-	targets  []*target
-	results  []*varInfo // named results, nil if unnamed
-	resTypes []types.Type
-	assigned map[types.Object]bool
-	tmp      int
+	decl               *funcDecl
+	vars               map[types.Object]*varInfo
+	used               map[string]bool
+	scope              *scope
+	targets            []*target
+	statementContracts []statementContractState
+	results            []*varInfo // named results, nil if unnamed
+	resTypes           []types.Type
+	assigned           map[types.Object]bool
+	tmp                int
 }
 
 func (t *translator) fresh(base string) string {
@@ -271,7 +272,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		contract = append(contract, "diverges")
 	}
 
-	body := t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
+	body := t.blockBody(f.decl.Body)
 	t.popScope()
 
 	var sb strings.Builder
@@ -305,10 +306,17 @@ func resultName(n, i int) string {
 // clause translates one requires/ensures/invariant/assert predicate, adding
 // its Go source location and label for Why3's reports.
 func (t *translator) clause(kind string, np specir.NamedPredicate, c *specCtx) string {
+	return t.guardedClause(kind, np, c, "")
+}
+
+func (t *translator) guardedClause(kind string, np specir.NamedPredicate, c *specCtx, guard string) string {
 	expl := kind
 	if np.Label != "" {
 		expl += " " + np.Label
 	}
 	p := t.pred(np.Expr, c)
+	if guard != "" {
+		p = "(" + guard + " -> " + p + ")"
+	}
 	return strings.TrimSpace(fmt.Sprintf("%s [@expl:%s] %s", t.specLoc(np.Span), expl, p))
 }

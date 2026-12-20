@@ -21,6 +21,7 @@ type specCtx struct {
 	post     bool         // \result and \old are allowed
 	loop     bool         // \old (function entry) is allowed
 	inOld    bool         // inside \old(...)
+	oldLabel string       // entry of an annotated statement
 }
 
 type boundScope struct {
@@ -133,20 +134,27 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		return t.specVar(e, c)
 	case *specir.ExprResult:
 		if !c.post {
-			t.specErr(e, `\result is only allowed in ensures clauses`)
+			t.specErr(e, `\result is only allowed in function ensures and statement returns clauses`)
+		}
+		if c.inOld && c.oldLabel != "" {
+			t.specErr(e, `\result has no value at statement entry`)
 		}
 		if e.Index >= len(c.results) {
 			t.specErr(e, `\result_%d does not exist`, e.Index)
 		}
 		return sval{s: c.results[e.Index], kind: sGo, goTyp: c.resTypes[e.Index]}
 	case *specir.ExprOld:
-		if !c.post && !c.loop {
-			t.specErr(e, `\old is only allowed in ensures clauses and loop invariants`)
+		if !c.post && !c.loop && c.oldLabel == "" {
+			t.specErr(e, `\old is only allowed in postconditions and loop invariants`)
 		}
 		inner := *c
 		inner.inOld = true
 		v := t.term(e.Inner, &inner)
-		v.s = "(old " + v.s + ")"
+		if c.oldLabel != "" {
+			v.s = "(" + v.s + " at " + c.oldLabel + ")"
+		} else {
+			v.s = "(old " + v.s + ")"
+		}
 		return v
 	case *specir.ExprIndex:
 		base := t.term(e.Base, c)
@@ -199,7 +207,7 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 	}
 	if v := c.scope.lookup(e.Name); v != nil {
 		name := v.name
-		if c.inOld {
+		if c.inOld && c.oldLabel == "" {
 			switch {
 			case v.entry != "":
 				name = v.entry // value passed by the caller

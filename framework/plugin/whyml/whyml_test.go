@@ -553,8 +553,8 @@ func TestWhyMLDemos(t *testing.T) {
 		{"success/float64.go", 0, nil},
 		{"behaviors/behaviors.go", 2, []string{"45:", "67:"}},
 		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
-		{"failure/float32.go", 2, []string{"5:", "14:"}},
-		{"failure/float64.go", 3, []string{"4:", "11:", "19:"}},
+		{"failure/float32.go", 2, []string{"5:", "15:"}},
+		{"failure/float64.go", 3, []string{"4:", "12:", "21:"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {

@@ -10,14 +10,14 @@ module Float64
     absurd
 
   let strictlyPositive (value: F64.t) : bool
-    ensures { [#"float64.go" 11 10 11 41] [@expl:ensures positive] ((result = True) -> (F64.gt value F64.zeroF)) }
+    ensures { [#"float64.go" 12 10 12 41] [@expl:ensures positive] ((result = True) -> (F64.gt value F64.zeroF)) }
   =
     (return (F64.ge value F64.zeroF));
     absurd
 
   let incrementThenDecrement (value: F64.t) : F64.t
-    requires { [#"float64.go" 18 11 18 48] [@expl:requires boundary] (F64.eq value (0x1p+53:F64.t)) }
-    ensures { [#"float64.go" 19 10 19 36] [@expl:ensures restored] (F64.eq result value) }
+    requires { [#"float64.go" 20 11 20 48] [@expl:requires boundary] (F64.eq value (0x1p+53:F64.t)) }
+    ensures { [#"float64.go" 21 10 21 36] [@expl:ensures restored] (F64.eq result value) }
   =
     let ref value1 = value in
     value1 <- (F64.add F64.RNE value1 (0x1p+00:F64.t));

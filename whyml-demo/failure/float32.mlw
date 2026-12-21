@@ -19,8 +19,8 @@ module Float32
     absurd
 
   let narrowThenWiden (value: F64.t) : F64.t
-    requires { [#"float32.go" 13 11 13 38] [@expl:requires boundary] (F64.eq value (0x1.000001p+24:F64.t)) }
-    ensures { [#"float32.go" 14 10 14 36] [@expl:ensures restored] (F64.eq result value) }
+    requires { [#"float32.go" 14 11 14 38] [@expl:requires boundary] (F64.eq value (0x1.000001p+24:F64.t)) }
+    ensures { [#"float32.go" 15 10 15 36] [@expl:ensures restored] (F64.eq result value) }
   =
     (return (go_float64 (go_float32 value)));
     absurd

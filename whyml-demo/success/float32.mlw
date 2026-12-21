@@ -24,26 +24,26 @@ module Float32
     absurd
 
   let roundTrip32 (value: F32.t) : F32.t
-    requires { [#"float32.go" 15 11 15 34] [@expl:requires ordered] (F32.eq value value) }
-    ensures { [#"float32.go" 16 10 16 33] [@expl:ensures exact] (F32.eq result value) }
+    requires { [#"float32.go" 16 11 16 34] [@expl:requires ordered] (F32.eq value value) }
+    ensures { [#"float32.go" 17 10 17 33] [@expl:ensures exact] (F32.eq result value) }
   =
     (return (go_float32 (go_float64 value)));
     absurd
 
   let isNaN32 (value: F32.t) : bool
-    ensures { [#"float32.go" 23 10 23 50] [@expl:ensures unordered] (((result = True) -> (not (F32.eq value value))) /\ ((not (F32.eq value value)) -> (result = True))) }
+    ensures { [#"float32.go" 25 10 25 50] [@expl:ensures unordered] (((result = True) -> (not (F32.eq value value))) /\ ((not (F32.eq value value)) -> (result = True))) }
   =
     (return (F64.is_nan (go_float64 value)));
     absurd
 
   let naN32 () : F32.t
-    ensures { [#"float32.go" 30 10 30 39] [@expl:ensures unordered] (not (F32.eq result result)) }
+    ensures { [#"float32.go" 33 10 33 39] [@expl:ensures unordered] (not (F32.eq result result)) }
   =
     (return (go_float32 (F64.div F64.RNE F64.zeroF F64.zeroF)));
     absurd
 
   let infinity32 (sign: int) : bool
-    ensures { [#"float32.go" 37 10 37 27] [@expl:ensures infinite] (result = True) }
+    ensures { [#"float32.go" 41 10 41 27] [@expl:ensures infinite] (result = True) }
   =
     let value = (go_float32 (go_inf sign)) in
     (return (go_is_inf (go_float64 value) sign));

@@ -84,12 +84,16 @@ type translator struct {
 	entries []string
 	graph   strings.Builder
 
-	usesSlices   bool
-	usesStrings  bool
-	usesChannels bool
-	concurrent   map[*types.Func]bool
-	workers      map[*types.Func]*funcDecl
-	expanded     map[*types.Func]bool
+	usesSlices          bool
+	usesStrings         bool
+	usesFloat32         bool
+	usesFloat64         bool
+	usesFloatConversion bool
+	usesInfinity        bool
+	usesChannels        bool
+	concurrent          map[*types.Func]bool
+	workers             map[*types.Func]*funcDecl
+	expanded            map[*types.Func]bool
 
 	diags      []Diagnostic
 	exceptions []string
@@ -176,6 +180,8 @@ var whymlKeywords = map[string]bool{
 	// identifiers of the generated code and imported theories
 	"length": true, "elts": true, "div": true, "mod": true, "permut_all": true,
 	"go_string_equal": true, "go_byte_at": true,
+	"go_float32": true, "go_float64": true,
+	"go_inf": true, "go_is_inf": true,
 	"permut_sub": true, "permut": true, "exchange": true, "power": true,
 }
 
@@ -321,6 +327,18 @@ func (t *translator) module() string {
 	// mach.int.Int: int.Int, int.ComputerDivision, and program division and
 	// modulo that require a non-zero divisor.
 	sb.WriteString("  use mach.int.Int\n")
+	if t.usesFloat32 {
+		sb.WriteString("  use ieee_float.Float32 as F32\n")
+	}
+	if t.usesFloat64 {
+		sb.WriteString("  use ieee_float.Float64 as F64\n")
+	}
+	if t.usesFloatConversion {
+		sb.WriteString(floatConversionPrelude)
+	}
+	if t.usesInfinity {
+		sb.WriteString(infinityPrelude)
+	}
 	if t.usesChannels {
 		sb.WriteString("  use channel.History as H\n  use progress.Progress as P\n")
 	}
@@ -475,6 +493,8 @@ func (t *translator) calledFunc(call *ast.CallExpr) *types.Func {
 	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		id = fun
+	case *ast.SelectorExpr:
+		id = fun.Sel
 	default:
 		return nil
 	}

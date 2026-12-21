@@ -58,6 +58,151 @@ func assertContains(t *testing.T, got string, wants ...string) {
 	}
 }
 
+func TestFloat32Operations(t *testing.T) {
+	got, diags := translateSource(t, `package p
+type Single float32
+const limit = 0.1
+/*@ requires limit <= value && value < 1.0;
+    ensures \result == (value + 1) / 2; */
+func half(value Single) Single {
+    value++
+    value /= 2
+    return value
+}
+func update(values []Single) {
+    values[0]--
+    values[0] *= -0.5
+}
+func compare(left, right Single) bool {
+    return left == right || left != right || left > right || left >= right
+}
+func zero() Single { var value Single; return -value }
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got, "use ieee_float.Float32 as F32", "value: F32.t",
+		"(F32.le (0x1.99999ap-04:F32.t) value)", "(F32.lt value (0x1p+00:F32.t))",
+		"(F32.div F32.RNE (F32.add F32.RNE value (0x1p+00:F32.t)) (0x1p+01:F32.t))",
+		"F32.sub F32.RNE (values[0])", "F32.mul F32.RNE (values[0])",
+		"(not (F32.eq left right))", "(F32.gt left right)", "(F32.ge left right)",
+		"F32.zeroF", "(F32.neg value)")
+	if strings.Contains(got, "F64") {
+		t.Errorf("unexpected float64 operations:\n%s", got)
+	}
+}
+
+func TestFloatConversions(t *testing.T) {
+	got, diags := translateSource(t, `package p
+/*@ ensures \result == float64(value); */
+func widen(value float32) float64 { return float64(value) }
+/*@ ensures \result == float32(value); */
+func narrow(value float64) float32 { return float32(value) }
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got, "use ieee_float.FloatConverter as FC",
+		"(F64.eq result (go_float64 value))", "(return (go_float64 value))",
+		"(F32.eq result (go_float32 value))", "(return (go_float32 value))")
+}
+
+func TestMixedFloatContract(t *testing.T) {
+	_, diags := translateSource(t, `package p
+/*@ requires left < right; */
+func mixed(left float32, right float64) {}
+`)
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "explicit conversion") {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+}
+
+func TestFloat64Comparisons(t *testing.T) {
+	for op, want := range map[string]string{
+		"==": "(F64.eq left right)", "!=": "(not (F64.eq left right))",
+		"<": "(F64.lt left right)", "<=": "(F64.le left right)",
+		">": "(F64.gt left right)", ">=": "(F64.ge left right)",
+	} {
+		t.Run(op, func(t *testing.T) {
+			got, diags := translateSource(t, `package p
+type Double float64
+/*@ ensures \result <==> (left `+op+` right); */
+func compare(left, right Double) bool { return left `+op+` right }
+`)
+			if len(diags) != 0 {
+				t.Fatal(diags)
+			}
+			assertContains(t, got, "use ieee_float.Float64 as F64", "left: F64.t",
+				"-> "+want, "(return "+want+")")
+		})
+	}
+}
+
+func TestFloat64Arithmetic(t *testing.T) {
+	for op, fn := range map[string]string{"+": "add", "-": "sub", "*": "mul", "/": "div"} {
+		t.Run(op, func(t *testing.T) {
+			got, diags := translateSource(t, `package p
+type Double float64
+/*@ requires left `+op+` right >= 0;
+    ensures \result == left `+op+` right; */
+func calculate(left, right Double) Double {
+    value := left `+op+` right
+    /*@ assert value == left `+op+` right; */
+    return value
+}
+func update(values []Double, right Double) { values[0] `+op+`= right }
+`)
+			if len(diags) != 0 {
+				t.Fatal(diags)
+			}
+			app := "(F64." + fn + " F64.RNE "
+			if strings.Count(got, app+"left right)") != 4 {
+				t.Errorf("expected arithmetic in requires, ensures, assert and body:\n%s", got)
+			}
+			assertContains(t, got, app+"(values[0]) right)")
+		})
+	}
+}
+
+func TestFloat64Updates(t *testing.T) {
+	got, diags := translateSource(t, `package p
+func update(initial float64) float64 {
+    value := initial
+    value += 2
+    value -= 0.5
+    value *= 3
+    value /= 4
+    value++
+    value--
+    return value
+}
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got, "F64.add F64.RNE value (0x1p+01:F64.t)", "F64.sub F64.RNE value (0x1p-01:F64.t)",
+		"F64.mul F64.RNE value (0x1.8p+01:F64.t)", "F64.div F64.RNE value (0x1p+02:F64.t)",
+		"F64.add F64.RNE value (0x1p+00:F64.t)", "F64.sub F64.RNE value (0x1p+00:F64.t)")
+}
+
+func TestFloat64Constants(t *testing.T) {
+	got, diags := translateSource(t, `package p
+const limit = 0.1
+/*@ requires -1 <= value && value < 1.5;
+    ensures \result <==> (value > 0 && value <= limit); */
+func within(value float64) bool {
+    var zero float64
+    return value > zero && value <= 0.1
+}
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got, "(F64.le (F64.neg (0x1p+00:F64.t)) value)",
+		"(F64.lt value (0x1.8p+00:F64.t))",
+		"(F64.gt value F64.zeroF)", "(F64.le value (0x1.999999999999ap-04:F64.t))")
+}
+
 func TestStringComparisons(t *testing.T) {
 	got, diags := translateSource(t, `package p
 const word = "\xc3\xa9"
@@ -404,8 +549,12 @@ func TestWhyMLDemos(t *testing.T) {
 		{"sort/insertion_sort.go", 0, nil},
 		{"success/control_flow.go", 0, nil},
 		{"success/strings.go", 0, nil},
+		{"success/float32.go", 0, nil},
+		{"success/float64.go", 0, nil},
 		{"behaviors/behaviors.go", 2, []string{"45:", "67:"}},
 		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
+		{"failure/float32.go", 2, []string{"5:", "15:"}},
+		{"failure/float64.go", 3, []string{"4:", "12:", "21:"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -455,7 +604,10 @@ func TestWhyMLDemos(t *testing.T) {
 //	./build/framework file --plugin whyml ../whyml-demo/sort/insertion_sort.go
 func TestDemoModulesUpToDate(t *testing.T) {
 	demo, _ := filepath.Abs("../../../whyml-demo")
-	for _, name := range []string{"sort/insertion_sort", "success/control_flow", "success/strings", "behaviors/behaviors", "failure/failures"} {
+	for _, name := range []string{
+		"sort/insertion_sort", "success/control_flow", "success/strings", "success/float32", "success/float64",
+		"behaviors/behaviors", "failure/failures", "failure/float32", "failure/float64",
+	} {
 		t.Run(name, func(t *testing.T) {
 			src := filepath.Join(demo, name+".go")
 			want, err := os.ReadFile(filepath.Join(demo, name+".mlw"))

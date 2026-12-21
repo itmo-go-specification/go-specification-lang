@@ -10,7 +10,11 @@ whyml-demo/
   behaviors/behaviors.go     named behaviors: a partition, a gap and an overlap
   success/control_flow.go    if/switch/for/range, break/continue/labels, \old, multiple results
   success/strings.go         equality, length, concatenation, byte indexing and substrings
+  success/float32.go         single precision, conversions, NaN and infinity
+  success/float64.go         comparisons, arithmetic, NaN, signed zero and loop invariants
   failure/failures.go        bugs and wrong contracts that Why3 must reject
+  failure/float32.go         rounding at 2^24 and precision loss on narrowing
+  failure/float64.go         wrong assumptions about NaN, zero and rounding
 ```
 
 Each `.go` file has its generated WhyML next to it. For example, compare
@@ -21,13 +25,15 @@ proved without the plugin (or opened in `why3 ide`):
 ```sh
 ./tools/dev exec bash -lc 'cd whyml-demo/sort && why3 prove -P cvc5 -t 30 -a split_vc insertion_sort.mlw'
 ./tools/dev exec bash -lc 'cd whyml-demo/success && why3 prove -P z3 -a split_vc strings.mlw'
+./tools/dev exec bash -lc 'cd whyml-demo/success && why3 prove -P z3 -a split_vc float32.mlw'
+./tools/dev exec bash -lc 'cd whyml-demo/success && why3 prove -P z3 -a split_vc float64.mlw'
 ```
 
 `TestDemoModulesUpToDate` fails when they no longer match the translator;
 regenerate them with the plugin (the default output is next to the source):
 
 ```sh
-./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings behaviors/behaviors failure/failures; do
+./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings success/float32 success/float64 behaviors/behaviors failure/failures failure/float32 failure/float64; do
     ./build/framework file --plugin whyml ../whyml-demo/$f.go; done'
 ```
 
@@ -118,6 +124,28 @@ Go code also supports `s += t`.
     ensures len(\result) == n; */
 func Prefix(s string, n int) string { return s[:n] }
 ```
+
+### Float32 and float64 comparisons and arithmetic
+
+Go code and annotations use `ieee_float.Float32` or `ieee_float.Float64` for `==`, `!=`, `<`, `<=`,
+`>` and `>=`. Positive and negative zero compare equal. NaN compares unequal
+to itself, so `MinFloat64` and `MaxFloat64` in [the examples](success/float64.go)
+require `left == left && right == right` to exclude NaN.
+
+Go expressions and `requires`, `ensures`, `assert` and `loop invariant` clauses
+support `+`, `-`, `*` and `/`. Go code also supports `+=`, `-=`, `*=`, `/=`,
+`++` and `--`. The model rounds each runtime operation separately to binary32 or binary64
+(nearest, ties to even), without fusing multiplication and addition. Float
+division by zero follows IEEE 754 rather than the integer nonzero check.
+
+Use `float32(x)` or `float64(x)` to convert between precisions in Go and in
+annotations. Go calls to `math.NaN`, `math.Inf`, `math.IsNaN` and `math.IsInf`
+use float64. See [float32.go](success/float32.go) for explicit conversions
+and [narrowing examples](failure/float32.go) for rounding at `2^24`.
+
+The [negative examples](failure/float64.go) show why `value == value` can be
+false and why `value >= 0` does not imply `value > 0`. At `2^53`, incrementing
+rounds back to `2^53`, so decrementing afterwards gives `2^53 - 1`.
 
 ### Named behaviors
 

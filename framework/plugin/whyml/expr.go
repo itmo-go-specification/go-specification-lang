@@ -123,6 +123,9 @@ func (t *translator) expr(e ast.Expr) pexpr {
 }
 
 func (t *translator) constant(tv types.TypeAndValue, at ast.Expr) string {
+	if module := floatModule(tv.Type); module != "" {
+		return t.floatLit(module, floatValue(module, tv.Value))
+	}
 	switch tv.Value.Kind() {
 	case constant.Bool:
 		if constant.BoolVal(tv.Value) {
@@ -151,6 +154,13 @@ var arithOps = map[token.Token]string{
 	token.ADD: "+", token.SUB: "-", token.MUL: "*", token.QUO: "/", token.REM: "%",
 }
 
+var floatOps = map[string]string{"+": "add", "-": "sub", "*": "mul", "/": "div"}
+
+func (t *translator) floatArithmetic(module, op string, left, right pexpr) pexpr {
+	t.useFloat(module)
+	return t.apply(module+"."+floatOps[op]+" "+module+".RNE", "", left, right)
+}
+
 func (t *translator) binary(e *ast.BinaryExpr) pexpr {
 	switch e.Op {
 	case token.ADD:
@@ -170,12 +180,15 @@ func (t *translator) binary(e *ast.BinaryExpr) pexpr {
 	case token.SHL, token.SHR, token.AND, token.OR, token.XOR, token.AND_NOT:
 		t.unsupported(e, "operator %s is not supported yet (integers are unbounded)", e.Op)
 	}
-	t.requireInteger(e)
-	return t.arithOp(e.Op, t.expr(e.X), t.expr(e.Y), e)
+	return t.arithOp(e.Op, e, t.expr(e.X), t.expr(e.Y), e)
 }
 
 // arithOp applies a Go arithmetic operator to translated operands.
-func (t *translator) arithOp(op token.Token, x, y pexpr, at ast.Node) pexpr {
+func (t *translator) arithOp(op token.Token, operand ast.Expr, x, y pexpr, at ast.Node) pexpr {
+	if module := floatModule(t.typeOf(operand)); module != "" {
+		return t.floatArithmetic(module, op.String(), x, y)
+	}
+	t.requireInteger(operand)
 	why, ok := arithOps[op]
 	if !ok {
 		t.unsupported(at, "operator %s is not supported", op)
@@ -187,9 +200,24 @@ func (t *translator) arithOp(op token.Token, x, y pexpr, at ast.Node) pexpr {
 	return t.infix(why, loc, x, y)
 }
 
+func (t *translator) floatComparison(module, op string, left, right pexpr) pexpr {
+	t.useFloat(module)
+	funcs := map[string]string{
+		"==": "eq", "!=": "eq", "<": "lt", "<=": "le", ">": "gt", ">=": "ge",
+	}
+	result := t.apply(module+"."+funcs[op], "", left, right)
+	if op == "!=" {
+		result.s = "(not " + result.s + ")"
+	}
+	return result
+}
+
 func (t *translator) comparison(op token.Token, x, y ast.Expr, at ast.Node) pexpr {
 	xt := t.typeOf(x)
 	l, r := t.expr(x), t.expr(y)
+	if module := floatModule(xt); module != "" {
+		return t.floatComparison(module, op.String(), l, r)
+	}
 	if isBool(xt) {
 		var s string
 		switch op {
@@ -229,6 +257,9 @@ func (t *translator) unary(e *ast.UnaryExpr) pexpr {
 	case token.ADD:
 		return t.expr(e.X)
 	case token.SUB:
+		if module := floatModule(t.typeOf(e.X)); module != "" {
+			return t.apply(module+".neg", "", t.expr(e.X))
+		}
 		t.requireInteger(e)
 		x := t.expr(e.X)
 		return pexpr{s: "(- " + x.s + ")", call: x.call}
@@ -290,6 +321,22 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 		}
 	}
 	callee := t.calledFunc(e)
+	if callee != nil && callee.Pkg() != nil && callee.Pkg().Path() == "math" {
+		switch callee.Name() {
+		case "NaN":
+			zero := pexpr{s: t.floatLit("F64", 0)}
+			return t.floatArithmetic("F64", "/", zero, zero)
+		case "IsNaN":
+			t.usesFloat64 = true
+			return t.apply("F64.is_nan", "", t.expr(e.Args[0]))
+		case "Inf", "IsInf":
+			t.usesFloat64, t.usesInfinity = true, true
+			if callee.Name() == "Inf" {
+				return t.apply("go_inf", "", t.expr(e.Args[0]))
+			}
+			return t.apply("go_is_inf", "", t.expr(e.Args[0]), t.expr(e.Args[1]))
+		}
+	}
 	if t.concurrent[callee] || t.workers[callee] != nil {
 		t.unsupported(e, "ordinary calls to concurrent entries or workers are unsupported")
 	}
@@ -321,6 +368,9 @@ func (t *translator) conversion(e *ast.CallExpr) pexpr {
 		t.unsupported(e, "malformed conversion")
 	}
 	to, from := t.typeOf(e), t.typeOf(e.Args[0])
+	if dst, src := floatModule(to), floatModule(from); dst != "" && src != "" {
+		return t.convertFloat(dst, src, t.expr(e.Args[0]))
+	}
 	if isBool(to) && isBool(from) ||
 		isInteger(to) && isInteger(from) ||
 		isString(to) && isString(from) {

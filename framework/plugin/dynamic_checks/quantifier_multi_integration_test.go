@@ -96,6 +96,39 @@ func main() { check(3) }
 	}
 }
 
+func TestQuantifierLetBoundScope(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+
+/*@ requires \forall i, j integer; 0 <= i < (\let j = j + 1; j) && 0 <= j < n ==> i <= j; */
+func check(n int) {}
+
+func main() {
+	check(3)
+	/*@ assert \forall i integer; 0 <= i < (\let i = 3; i) ==> i < 3; */
+	return
+}
+`)
+	if err != nil {
+		t.Fatalf("unexpected quantifier result: %v\n%s", err, output)
+	}
+}
+
+func TestQuantifierShiftBoundType(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+
+/*@
+requires \forall i integer; 0 <= i < n ==> (\exists j integer; 0 <= j < (1 << i) && j == 0);
+requires \forall i integer; 0 <= i < n ==> (\exists j integer; 0 <= j < (256 >> i) && j == 0);
+*/
+func check(n uint8) {}
+
+func main() { check(9) }
+`)
+	if err != nil {
+		t.Fatalf("unexpected quantifier result: %v\n%s", err, output)
+	}
+}
+
 func TestQuantifierDoesNotHideNamedResult(t *testing.T) {
 	output, err := runInstrumentedProgram(t, `package main
 

@@ -90,6 +90,14 @@ type exprTypeResolver interface {
 	TypeOf(specir.Expr) ast.Expr
 }
 
+func binaryOperandType(resolver exprTypeResolver, expr *specir.ExprBinary) ast.Expr {
+	left := resolver.TypeOf(expr.Left)
+	if left != nil || expr.Op == specir.OpShl || expr.Op == specir.OpShr {
+		return left
+	}
+	return resolver.TypeOf(expr.Right)
+}
+
 func (s *quantifierScope) TypeOf(expr specir.Expr) ast.Expr {
 	switch e := expr.(type) {
 	case *specir.ExprVar:
@@ -99,10 +107,7 @@ func (s *quantifierScope) TypeOf(expr specir.Expr) ast.Expr {
 	case *specir.ExprUnary:
 		return s.TypeOf(e.Expr)
 	case *specir.ExprBinary:
-		if typ := s.TypeOf(e.Left); typ != nil {
-			return typ
-		}
-		return s.TypeOf(e.Right)
+		return binaryOperandType(s, e)
 	}
 	if resolver, ok := s.parent.(exprTypeResolver); ok {
 		return resolver.TypeOf(expr)

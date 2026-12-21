@@ -538,34 +538,37 @@ func (d *LogicDecl) UnmarshalJSON(data []byte) error {
 // FuncContract includes Expr through Requires/Ensures (NamedPredicate already handled).
 func (c FuncContract) MarshalJSON() ([]byte, error) {
 	type alias struct {
-		FuncName     string           `json:"funcName"`
-		RecvTypeName string           `json:"recvTypeName,omitempty"`
-		Span         Span             `json:"span,omitempty"`
-		Requires     []NamedPredicate `json:"requires,omitempty"`
-		Ensures      []NamedPredicate `json:"ensures,omitempty"`
-		Behaviors    []Behavior       `json:"behaviors,omitempty"`
-		Assigns      LocationSet      `json:"assigns"`
+		FuncName        string           `json:"funcName"`
+		RecvTypeName    string           `json:"recvTypeName,omitempty"`
+		Span            Span             `json:"span,omitempty"`
+		Requires        []NamedPredicate `json:"requires,omitempty"`
+		Ensures         []NamedPredicate `json:"ensures,omitempty"`
+		Behaviors       []Behavior       `json:"behaviors,omitempty"`
+		BehaviorClauses []BehaviorClause `json:"behaviorClauses,omitempty"`
+		Assigns         LocationSet      `json:"assigns"`
 	}
 	return json.Marshal(alias{
-		FuncName:     c.FuncName,
-		RecvTypeName: c.RecvTypeName,
-		Span:         c.Span,
-		Requires:     c.Requires,
-		Ensures:      c.Ensures,
-		Behaviors:    c.Behaviors,
-		Assigns:      c.Assigns,
+		FuncName:        c.FuncName,
+		RecvTypeName:    c.RecvTypeName,
+		Span:            c.Span,
+		Requires:        c.Requires,
+		Ensures:         c.Ensures,
+		Behaviors:       c.Behaviors,
+		BehaviorClauses: c.BehaviorClauses,
+		Assigns:         c.Assigns,
 	})
 }
 
 func (c *FuncContract) UnmarshalJSON(data []byte) error {
 	type alias struct {
-		FuncName     string           `json:"funcName"`
-		RecvTypeName string           `json:"recvTypeName,omitempty"`
-		Span         Span             `json:"span,omitempty"`
-		Requires     []NamedPredicate `json:"requires,omitempty"`
-		Ensures      []NamedPredicate `json:"ensures,omitempty"`
-		Behaviors    []Behavior       `json:"behaviors,omitempty"`
-		Assigns      LocationSet      `json:"assigns"`
+		FuncName        string           `json:"funcName"`
+		RecvTypeName    string           `json:"recvTypeName,omitempty"`
+		Span            Span             `json:"span,omitempty"`
+		Requires        []NamedPredicate `json:"requires,omitempty"`
+		Ensures         []NamedPredicate `json:"ensures,omitempty"`
+		Behaviors       []Behavior       `json:"behaviors,omitempty"`
+		BehaviorClauses []BehaviorClause `json:"behaviorClauses,omitempty"`
+		Assigns         LocationSet      `json:"assigns"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -577,6 +580,7 @@ func (c *FuncContract) UnmarshalJSON(data []byte) error {
 	c.Requires = a.Requires
 	c.Ensures = a.Ensures
 	c.Behaviors = a.Behaviors
+	c.BehaviorClauses = a.BehaviorClauses
 	c.Assigns = a.Assigns
 	return nil
 }

@@ -275,6 +275,7 @@ func TestWhyMLDemos(t *testing.T) {
 	}{
 		{"sort/insertion_sort.go", 0, nil},
 		{"success/control_flow.go", 0, nil},
+		{"behaviors/behaviors.go", 2, []string{"45:", "67:"}},
 		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
 	}
 	for _, tc := range cases {
@@ -325,7 +326,7 @@ func TestWhyMLDemos(t *testing.T) {
 //	./build/framework file --plugin whyml ../whyml-demo/sort/insertion_sort.go
 func TestDemoModulesUpToDate(t *testing.T) {
 	demo, _ := filepath.Abs("../../../whyml-demo")
-	for _, name := range []string{"sort/insertion_sort", "success/control_flow", "failure/failures"} {
+	for _, name := range []string{"sort/insertion_sort", "success/control_flow", "behaviors/behaviors", "failure/failures"} {
 		t.Run(name, func(t *testing.T) {
 			src := filepath.Join(demo, name+".go")
 			want, err := os.ReadFile(filepath.Join(demo, name+".mlw"))

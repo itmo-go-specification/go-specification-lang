@@ -61,6 +61,16 @@ func (b *ACSLBuilder) VisitFunction_contract(ctx *acsl.Function_contractContext)
 			b.currFunc.Behaviors = append(b.currFunc.Behaviors, behavior)
 		}
 	}
+	for _, cc := range ctx.AllCompleteness_clause() {
+		clause := specir.BehaviorClause{
+			Kind: specir.BehaviorClauseKind(cc.GetStart().GetText()),
+			Span: b.blockSpan(cc),
+		}
+		for _, id := range cc.AllId() {
+			clause.Names = append(clause.Names, id.GetText())
+		}
+		b.currFunc.BehaviorClauses = append(b.currFunc.BehaviorClauses, clause)
+	}
 
 	return nil
 }

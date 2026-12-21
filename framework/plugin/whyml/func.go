@@ -203,10 +203,13 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	}
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
+	var binders []string
 	for i, id := range params {
 		pv := sig.Params().At(i)
 		v := t.declare(id, pv)
-		fmt.Fprintf(&header, " (%s: %s)", v.name, t.whyType(pv.Type(), id))
+		binder := v.name + ": " + t.whyType(pv.Type(), id)
+		binders = append(binders, binder)
+		fmt.Fprintf(&header, " (%s)", binder)
 		entryScope.names[id.Name] = &varInfo{name: v.name, typ: v.typ}
 		if v.mutable {
 			// Go parameters are mutable local variables.
@@ -256,7 +259,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		contractScope = resultScope
 	}
 
-	var contract []string
+	var contract, goals []string
 	if info := t.astData.TryGetNodeInfo(f.decl); info != nil && info.FuncContract != nil {
 		fc := info.FuncContract
 		pre := &specCtx{scope: entryScope}
@@ -276,6 +279,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			}
 		}
 		addClauses("", "", fc.Requires, fc.Ensures)
+		var guards []string
 		for _, b := range fc.Behaviors {
 			// Behaviors may overlap. Resolve each guard in the entry scope,
 			// where neither named results nor \result are available.
@@ -283,10 +287,15 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			for _, a := range b.Assumes {
 				assumptions = append(assumptions, t.pred(a.Expr, pre))
 			}
-			addClauses(b.Name, strings.Join(assumptions, " /\\ "), b.Requires, b.Ensures)
+			guard := strings.Join(assumptions, " /\\ ")
+			guards = append(guards, guard)
+			addClauses(b.Name, guard, b.Requires, b.Ensures)
 			if b.Assigns.Specified {
 				t.warn(f.decl, "assigns in behavior %s is not translated; Why3 computes the written locations itself", b.Name)
 			}
+		}
+		if len(fc.BehaviorClauses) > 0 {
+			goals = t.behaviorGoals(f.name, fc, pre, binders, guards)
 		}
 		if fc.Assigns.Kind != specir.LocSetNothing || len(fc.Assigns.Vars) > 0 {
 			t.warn(f.decl, "assigns clauses are not translated; Why3 computes the written locations itself")
@@ -303,6 +312,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		body = t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
 	}
 	t.popScope()
+	t.goals = append(t.goals, goals...)
 
 	var sb strings.Builder
 	sb.WriteString(header.String() + "\n")

@@ -55,11 +55,17 @@ type sval struct {
 }
 
 func (t *translator) specErr(e specir.Expr, format string, args ...interface{}) {
+	off := -1
+	if e != nil {
+		off = e.GetSpan().Start
+	}
+	t.specErrAt(off, format, args...)
+}
+
+func (t *translator) specErrAt(off int, format string, args ...interface{}) {
 	pos := token.NoPos
-	if f := t.fset.File(t.astData.File.Pos()); f != nil && e != nil {
-		if off := e.GetSpan().Start; off >= 0 && off <= f.Size() {
-			pos = f.Pos(off)
-		}
+	if f := t.fset.File(t.astData.File.Pos()); f != nil && off >= 0 && off <= f.Size() {
+		pos = f.Pos(off)
 	}
 	panic(unsupportedError{pos: pos, msg: "annotation: " + fmt.Sprintf(format, args...)})
 }

@@ -194,6 +194,13 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		}
 		params = append(params, field.Names...)
 	}
+	res := sig.Results()
+	// Tuple binders in returns must not shadow parameters used in assumptions.
+	resultNames := make([]string, res.Len())
+	for i := range resultNames {
+		resultNames[i] = resultName(res.Len(), i)
+		fs.used[resultNames[i]] = true
+	}
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
 	for i, id := range params {
@@ -212,7 +219,6 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		header.WriteString(" ()")
 	}
 
-	res := sig.Results()
 	var resTypes []string
 	for i := 0; i < res.Len(); i++ {
 		fs.resTypes = append(fs.resTypes, res.At(i).Type())
@@ -229,7 +235,6 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 
 	// Named results are variables initialised to their zero value.
 	contractScope := entryScope
-	var resultNames []string // spec names of \result_N
 	if res.Len() > 0 && res.At(0).Name() != "" {
 		resultScope := &scope{parent: contractScope, names: map[string]*varInfo{}}
 		i := 0
@@ -243,31 +248,44 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 				prologue = append(prologue, fmt.Sprintf("let ref %s = %s in", v.name, t.zeroValue(obj.Type(), id)))
 				if id.Name != "_" {
 					// In postconditions, a named result denotes the returned value.
-					resultScope.names[id.Name] = &varInfo{name: resultName(res.Len(), i), typ: obj.Type()}
+					resultScope.names[id.Name] = &varInfo{name: resultNames[i], typ: obj.Type()}
 				}
 				i++
 			}
 		}
 		contractScope = resultScope
 	}
-	for i := 0; i < res.Len(); i++ {
-		resultNames = append(resultNames, resultName(res.Len(), i))
-	}
 
 	var contract []string
 	if info := t.astData.TryGetNodeInfo(f.decl); info != nil && info.FuncContract != nil {
 		fc := info.FuncContract
 		pre := &specCtx{scope: entryScope}
-		for _, r := range fc.Requires {
-			contract = append(contract, "requires { "+t.clause("requires", r, pre)+" }")
-		}
 		post := &specCtx{scope: contractScope, results: resultNames, resTypes: fs.resTypes, post: true}
-		for _, e := range fc.Ensures {
-			p := t.clause("ensures", e, post)
-			if len(resultNames) > 1 {
-				contract = append(contract, fmt.Sprintf("returns { (%s) -> %s }", strings.Join(resultNames, ", "), p))
-			} else {
-				contract = append(contract, "ensures { "+p+" }")
+		addClauses := func(name, guard string, requires, ensures []specir.NamedPredicate) {
+			for _, r := range requires {
+				p := t.contractClause("requires", name, guard, r, pre)
+				contract = append(contract, "requires { "+p+" }")
+			}
+			for _, e := range ensures {
+				p := t.contractClause("ensures", name, guard, e, post)
+				if len(resultNames) > 1 {
+					contract = append(contract, fmt.Sprintf("returns { (%s) -> %s }", strings.Join(resultNames, ", "), p))
+				} else {
+					contract = append(contract, "ensures { "+p+" }")
+				}
+			}
+		}
+		addClauses("", "", fc.Requires, fc.Ensures)
+		for _, b := range fc.Behaviors {
+			// Behaviors may overlap. Resolve each guard in the entry scope,
+			// where neither named results nor \result are available.
+			var assumptions []string
+			for _, a := range b.Assumes {
+				assumptions = append(assumptions, t.pred(a.Expr, pre))
+			}
+			addClauses(b.Name, strings.Join(assumptions, " /\\ "), b.Requires, b.Ensures)
+			if b.Assigns.Specified {
+				t.warn(f.decl, "assigns in behavior %s is not translated; Why3 computes the written locations itself", b.Name)
 			}
 		}
 		if fc.Assigns.Kind != specir.LocSetNothing || len(fc.Assigns.Vars) > 0 {
@@ -320,10 +338,24 @@ func resultName(n, i int) string {
 // clause translates one requires/ensures/invariant/assert predicate, adding
 // its Go source location and label for Why3's reports.
 func (t *translator) clause(kind string, np specir.NamedPredicate, c *specCtx) string {
+	return t.contractClause(kind, "", "", np, c)
+}
+
+func (t *translator) contractClause(kind, behavior, guard string, np specir.NamedPredicate, c *specCtx) string {
 	expl := kind
+	if behavior != "" {
+		expl += " behavior " + behavior
+	}
 	if np.Label != "" {
 		expl += " " + np.Label
 	}
 	p := t.pred(np.Expr, c)
+	if guard != "" {
+		// Activation depends on entry values even when the body mutates a slice.
+		if c.post {
+			guard = "(old (" + guard + "))"
+		}
+		p = "(" + guard + " -> " + p + ")"
+	}
 	return strings.TrimSpace(fmt.Sprintf("%s [@expl:%s] %s", t.specLoc(np.Span), expl, p))
 }

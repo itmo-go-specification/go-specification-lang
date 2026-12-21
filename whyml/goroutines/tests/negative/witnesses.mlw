@@ -1,0 +1,38 @@
+module Violations
+  use int.Int
+  use int.ComputerDivision
+  use channel.History
+  use channel.Weak
+  use progress.Progress
+  use add.Addition
+
+  goal crossed: forall r: run.
+    not (ready (link r 1 0 1) (start r 0 (Put 1 37)) (startup r YX)) /\
+    not (ready (link r 2 0 1) (start r 0 (Put 1 37)) (startup r YX))
+
+  goal missing_sender: forall r: run.
+    not (ready (link r 1 1 0) (start r 1 Done) (start r 0 (Get 1)))
+
+  goal missing_reader: forall r: run.
+    not (ready (link r 1 0 1) (start r 0 (Put 1 5)) (start r 1 Done))
+
+  goal corrupted_prefix:
+    not (prefix (enqueue (make ()) 3) (enqueue (enqueue (make ()) 4) 5))
+
+  goal wrong_value:
+    not (echo_post (enqueue (make ()) 37) (enqueue (make ()) 38))
+
+  goal failed_promise: forall r: run.
+    not (handled (start r 1 (Put 2 5)) (link r 2 1 0) (make ()) (make ()))
+
+  goal two_readers: forall r: run.
+    not (exclusive (link r 1 0 1) (fun p -> p = 0) (fun p -> p = 1 \/ p = 2))
+
+  goal two_writers: forall r: run.
+    not (exclusive (link r 1 1 0) (fun p -> p = 1 \/ p = 2) (fun p -> p = 0))
+
+  goal stalled_rank: not (decreases False 7 7)
+
+  (* Starting the sieve at 1 lets it keep reading forever without forwarding. *)
+  goal busy_filter: forall n: int. 2 <= n -> mod n 1 = 0
+end

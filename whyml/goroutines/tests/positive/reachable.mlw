@@ -1,0 +1,13 @@
+module StreamsChecks
+  use int.Int
+  use map.Map
+  use channel.History
+  use progress.Progress
+  use streams.Streams
+
+  let ghost reachable (r: run) : unit =
+    let e = echo r (fun i -> 3-i) 2 in
+    let z = consume r 0 in
+    let a = consume r 3 in
+    assert { e.data[0] = 3 /\ e.data[1] = 2 /\ z.cursor = 0 /\ last a = 2 }
+end

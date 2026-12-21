@@ -1,0 +1,9 @@
+module Inconsistent
+  use int.Int
+  (* Section 5.4. Conditional postconditions of cmp(1), under both
+     hypothetical receives. The antecedent is deliberately impossible. *)
+  predicate less_post (x: int) = x < 0
+  predicate more_post (x: int) = x > 0
+  goal vacuous: less_post 1 -> more_post 1 -> 1 = 2
+  goal unreachable: forall x: int. not (less_post x /\ more_post x)
+end

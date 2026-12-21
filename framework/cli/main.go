@@ -22,6 +22,37 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+func processingFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringSliceFlag{
+			Name:    "plugin",
+			Aliases: []string{"p"},
+			Usage:   "Plugin names to use (can be specified multiple times)",
+		},
+		&cli.StringSliceFlag{
+			Name:    "plugin-config",
+			Aliases: []string{"c"},
+			Usage:   "Plugin configuration in format 'plugin:key:value;key:value' (can be specified multiple times)",
+		},
+		&cli.StringFlag{
+			Name:    "error-format",
+			Aliases: []string{"ef"},
+			Usage:   "Error output format: text, json, compact, vscode",
+			Value:   "text",
+		},
+		&cli.StringFlag{
+			Name:    "error-output",
+			Aliases: []string{"eo"},
+			Usage:   "Error output destination: stdout, stderr, or file path",
+			Value:   "stdout",
+		},
+		&cli.BoolFlag{
+			Name:  "error-append",
+			Usage: "Append to error output file instead of truncating",
+		},
+	}
+}
+
 func main() {
 	log.SetLevel(log.ErrorLevel)
 
@@ -33,69 +64,22 @@ func main() {
 				Name:      "file",
 				Usage:     "Process a single Go file",
 				ArgsUsage: "<source-file> [output-file]",
-				Flags: []cli.Flag{
-					&cli.StringSliceFlag{
-						Name:    "plugin",
-						Aliases: []string{"p"},
-						Usage:   "Plugin names to use (can be specified multiple times)",
-					},
-					&cli.StringSliceFlag{
-						Name:    "plugin-config",
-						Aliases: []string{"c"},
-						Usage:   "Plugin configuration in format 'plugin:key:value;key:value' (can be specified multiple times)",
-					},
-					&cli.StringFlag{
-						Name:    "error-format",
-						Aliases: []string{"ef"},
-						Usage:   "Error output format: text, json, compact, vscode",
-						Value:   "text",
-					},
-					&cli.StringFlag{
-						Name:    "error-output",
-						Aliases: []string{"eo"},
-						Usage:   "Error output destination: stdout, stderr, or file path",
-						Value:   "stdout",
-					},
-					&cli.BoolFlag{
-						Name:  "error-append",
-						Usage: "Append to error output file instead of truncating",
-					},
-				},
-				Action: processFile,
+				Flags:     processingFlags(),
+				Action:    processFile,
+			},
+			{
+				Name:      "package",
+				Usage:     "Check concurrent entries of one Go package (whyml proves by default)",
+				ArgsUsage: "<package-dir> [output-dir]",
+				Flags:     processingFlags(),
+				Action:    processFile,
 			},
 			{
 				Name:      "project",
 				Usage:     "Process an entire Go project",
 				ArgsUsage: "<project-dir> <output-dir>",
-				Flags: []cli.Flag{
-					&cli.StringSliceFlag{
-						Name:    "plugin",
-						Aliases: []string{"p"},
-						Usage:   "Plugin names to use (can be specified multiple times)",
-					},
-					&cli.StringSliceFlag{
-						Name:    "plugin-config",
-						Aliases: []string{"c"},
-						Usage:   "Plugin configuration in format 'plugin:key:value;key:value' (can be specified multiple times)",
-					},
-					&cli.StringFlag{
-						Name:    "error-format",
-						Aliases: []string{"ef"},
-						Usage:   "Error output format: text, json, compact, vscode",
-						Value:   "text",
-					},
-					&cli.StringFlag{
-						Name:    "error-output",
-						Aliases: []string{"eo"},
-						Usage:   "Error output destination: stdout, stderr, or file path",
-						Value:   "stdout",
-					},
-					&cli.BoolFlag{
-						Name:  "error-append",
-						Usage: "Append to error output file instead of truncating",
-					},
-				},
-				Action: processProjectCmd,
+				Flags:     processingFlags(),
+				Action:    processProjectCmd,
 			},
 			{
 				Name:  "plugins",
@@ -197,6 +181,10 @@ func convertStringToInterface(s string) interface{} {
 }
 
 func processFile(c *cli.Context) error {
+	packageMode := c.Command.Name == "package"
+	if packageMode && (c.NArg() < 1 || c.NArg() > 2) {
+		return cli.Exit("Usage: framework package -p whyml <package-dir> [output-dir]", 1)
+	}
 	if c.NArg() < 1 {
 		return cli.Exit("Usage: framework file <source-file> [output-file] --plugin <plugin-name> [--plugin <plugin-name>...]", 1)
 	}
@@ -282,6 +270,26 @@ func processFile(c *cli.Context) error {
 		configuredPlugins = append(configuredPlugins, plugin)
 	}
 
+	if packageMode {
+		if len(configuredPlugins) != 1 {
+			return fmt.Errorf("package expects one package-aware plugin")
+		}
+		pp, ok := configuredPlugins[0].(plugin.PackagePlugin)
+		if !ok {
+			return fmt.Errorf("plugin %q cannot process packages", configuredPlugins[0].Name())
+		}
+		result := pp.ProcessPackage(sourceFile, outputFile)
+		if err := reporter.ReportErrors(result.Errors); err != nil {
+			return fmt.Errorf("failed to report errors: %w", err)
+		}
+		if result.FatalError != nil {
+			return result.FatalError
+		}
+		if result.HasCriticalErrors() {
+			return fmt.Errorf("package processing failed for %s", sourceFile)
+		}
+		return nil
+	}
 	fw = fw.AddPlugins(configuredPlugins...)
 
 	result, err := fw.ProcessFile(sourceFile)
@@ -292,7 +300,7 @@ func processFile(c *cli.Context) error {
 	// Report errors using the new ErrorReporter
 	if len(result.Errors) > 0 {
 		if err := reporter.ReportErrors(result.Errors); err != nil {
-			fmt.Printf("Failed to report errors: %v\n", err)
+			return fmt.Errorf("failed to report errors: %w", err)
 		}
 	}
 
@@ -304,6 +312,9 @@ func processFile(c *cli.Context) error {
 		}
 	}
 
+	if len(result.FatalErrors) > 0 || hasCritical(result.Errors) {
+		return fmt.Errorf("processing failed for %s", sourceFile)
+	}
 	if result.Modified {
 		if outputFile != "" {
 			fmt.Println("Generated code:")
@@ -333,6 +344,15 @@ func processFile(c *cli.Context) error {
 	}
 
 	return nil
+}
+
+func hasCritical(diags []*errors.Error) bool {
+	for _, d := range diags {
+		if d.Severity == errors.SeverityCritical {
+			return true
+		}
+	}
+	return false
 }
 
 func processProjectCmd(c *cli.Context) error {
@@ -442,6 +462,7 @@ func processProject(projectDir, outputDir string, pluginNames []string, pluginCo
 
 	err = filepath.Walk(absProjectDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
+			errorCount++
 			fmt.Printf("Error accessing path %q: %v\n", path, err)
 			return nil
 		}
@@ -460,6 +481,7 @@ func processProject(projectDir, outputDir string, pluginNames []string, pluginCo
 
 		relPath, err := filepath.Rel(absProjectDir, path)
 		if err != nil {
+			errorCount++
 			fmt.Printf("Error calculating relative path for %q: %v\n", path, err)
 			return nil
 		}
@@ -468,6 +490,7 @@ func processProject(projectDir, outputDir string, pluginNames []string, pluginCo
 		outputDirPath := filepath.Dir(outputPath)
 
 		if err := os.MkdirAll(outputDirPath, 0755); err != nil {
+			errorCount++
 			fmt.Printf("Error creating output directory %q: %v\n", outputDirPath, err)
 			return nil
 		}
@@ -480,6 +503,12 @@ func processProject(projectDir, outputDir string, pluginNames []string, pluginCo
 			return nil
 		}
 
+		for _, fatal := range result.FatalErrors {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", path, fatal)
+		}
+		if len(result.FatalErrors) > 0 || hasCritical(result.Errors) {
+			errorCount++
+		}
 		if result.Modified {
 			if err := os.WriteFile(outputPath, []byte(result.GeneratedCode), 0644); err != nil {
 				fmt.Printf("Error writing output file %q: %v\n", outputPath, err)
@@ -505,6 +534,7 @@ func processProject(projectDir, outputDir string, pluginNames []string, pluginCo
 
 		if len(result.Errors) > 0 {
 			if err := reporter.ReportErrors(result.Errors); err != nil {
+				errorCount++
 				fmt.Printf("Failed to report errors for %s: %v\n", relPath, err)
 			}
 		}
@@ -536,5 +566,8 @@ func processProject(projectDir, outputDir string, pluginNames []string, pluginCo
 	fmt.Printf("  Output directory: %s\n", absOutputDir)
 	fmt.Printf("  Overlay file: %s\n", overlayPath)
 
+	if errorCount > 0 {
+		return fmt.Errorf("project processing failed with %d errors", errorCount)
+	}
 	return nil
 }

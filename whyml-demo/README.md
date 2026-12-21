@@ -7,6 +7,7 @@ front end (`framework/gosl`) and translated from its IR.
 ```
 whyml-demo/
   sort/insertion_sort.go     insertion sort: result sorted + permutation of input
+  behaviors/behaviors.go     named behaviors: a partition, a gap and an overlap
   success/control_flow.go    if/switch/for/range, break/continue/labels, \old, multiple results
   success/strings.go         equality, length, concatenation, byte indexing and substrings
   failure/failures.go        bugs and wrong contracts that Why3 must reject
@@ -26,7 +27,7 @@ proved without the plugin (or opened in `why3 ide`):
 regenerate them with the plugin (the default output is next to the source):
 
 ```sh
-./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings failure/failures; do
+./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings behaviors/behaviors failure/failures; do
     ./build/framework file --plugin whyml ../whyml-demo/$f.go; done'
 ```
 
@@ -117,6 +118,47 @@ Go code also supports `s += t`.
     ensures len(\result) == n; */
 func Prefix(s string, n int) string { return s[:n] }
 ```
+
+### Named behaviors
+
+A behavior applies when all its `assumes` predicates hold at function entry.
+Without `assumes` it always applies. Each active behavior contributes its
+own `requires` and `ensures` clauses.
+
+```go
+/*@
+behavior negative:
+    assumes x < 0;
+    ensures \result == 0;
+behavior nonnegative:
+    assumes x >= 0;
+    ensures \result == x;
+complete behaviors;
+disjoint behaviors negative, nonnegative;
+*/
+func clamp(x int) int {
+    if x < 0 { return 0 }
+    return x
+}
+```
+
+`complete behaviors` asks Why3 to prove that at least one selected behavior
+applies. `disjoint behaviors` asks it to prove that no two selected behaviors
+apply together. Both clauses accept a comma-separated list of names and
+default to all named behaviors. Only the function's global `requires` restrict
+the inputs for these proofs.
+
+Compare the [Go contracts](behaviors/behaviors.go) with the [generated WhyML](behaviors/behaviors.mlw).
+Two goals intentionally fail at `x == 0`:
+
+| Function | `complete behaviors` | `disjoint behaviors` |
+|----------|----------------------|----------------------|
+| `Clamp` | Proved | All three pairs proved |
+| `Gap` | Not proved: neither guard holds | Proved |
+| `Overlap` | Proved | Not proved: both guards hold |
+
+In `Overlap`, the local `requires x < 0` restricts callers, but it is not a
+hypothesis of `overlap_disjoint_2`.
 
 ## Go vs WhyML semantics
 

@@ -386,8 +386,7 @@ assumes_clause
     ;
 
 completeness_clause
-    : 'complete' 'behaviors' (id ',' (',' id)*)? ';'
-    | 'disjoint' 'behaviors' (id ',' (',' id)*)? ';'
+    : ('complete' | 'disjoint') 'behaviors' (id (',' id)*)? ';'
     ;
 
 // loc.tex

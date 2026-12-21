@@ -78,9 +78,12 @@ func (t *translator) stmt(s ast.Stmt) []string {
 		if s.Tok == token.DEC {
 			op = token.SUB
 		}
-		t.requireInteger(s.X)
+		one := "1"
+		if module := floatModule(t.typeOf(s.X)); module != "" {
+			one = t.floatLit(module, 1)
+		}
 		return t.update(s.X, func(old pexpr) pexpr {
-			return t.arithOp(op, old, pexpr{s: "1"}, s)
+			return t.arithOp(op, s.X, old, pexpr{s: one}, s)
 		})
 	case *ast.ExprStmt:
 		return t.exprStmt(s)
@@ -329,9 +332,8 @@ func (t *translator) opAssign(s *ast.AssignStmt) []string {
 		right := t.expr(s.Rhs[0])
 		return t.update(s.Lhs[0], func(old pexpr) pexpr { return t.apply("Bytes.(++)", "", old, right) })
 	}
-	t.requireInteger(s.Lhs[0])
 	y := t.expr(s.Rhs[0])
-	return t.update(s.Lhs[0], func(old pexpr) pexpr { return t.arithOp(op, old, y, s) })
+	return t.update(s.Lhs[0], func(old pexpr) pexpr { return t.arithOp(op, s.Lhs[0], old, y, s) })
 }
 
 // update stores f(old value) into a variable or slice element.
@@ -715,6 +717,10 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 			}
 			if isString(tagType) {
 				conds = append(conds, t.apply("go_string_equal", "", pexpr{s: tag}, t.expr(e)).s)
+				continue
+			}
+			if module := floatModule(tagType); module != "" {
+				conds = append(conds, t.floatComparison(module, "==", pexpr{s: tag}, t.expr(e)).s)
 				continue
 			}
 			if !isInteger(tagType) {

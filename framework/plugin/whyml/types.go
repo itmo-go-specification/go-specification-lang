@@ -3,7 +3,9 @@ package whyml
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/types"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +15,72 @@ import (
 func isInteger(typ types.Type) bool {
 	b, ok := typ.Underlying().(*types.Basic)
 	return ok && b.Info()&types.IsInteger != 0
+}
+
+func floatModule(typ types.Type) string {
+	basic, ok := typ.Underlying().(*types.Basic)
+	if ok {
+		switch basic.Kind() {
+		case types.Float32:
+			return "F32"
+		case types.Float64, types.UntypedFloat:
+			return "F64"
+		}
+	}
+	return ""
+}
+
+func (t *translator) useFloat(module string) {
+	if module == "F32" {
+		t.usesFloat32 = true
+	} else {
+		t.usesFloat64 = true
+	}
+}
+
+func floatValue(module string, number constant.Value) float64 {
+	if module == "F32" {
+		value, _ := constant.Float32Val(number)
+		return float64(value)
+	}
+	value, _ := constant.Float64Val(number)
+	return value
+}
+
+func (t *translator) floatLit(module string, value float64) string {
+	t.useFloat(module)
+	if value == 0 {
+		return module + ".zeroF"
+	}
+	if value < 0 {
+		return "(" + module + ".neg " + t.floatLit(module, -value) + ")"
+	}
+	return "(" + strconv.FormatFloat(value, 'x', -1, 64) + ":" + module + ".t)"
+}
+
+const infinityPrelude = `  let function go_inf (sign: int) : F64.t =
+    let inf = F64.div F64.RNE (0x1p+00:F64.t) F64.zeroF in
+    if sign < 0 then F64.neg inf else inf
+  let predicate go_is_inf (value: F64.t) (sign: int) =
+    F64.is_infinite value && (sign = 0 || (sign < 0 && F64.is_negative value) || (sign > 0 && F64.is_positive value))
+`
+
+const floatConversionPrelude = `  use ieee_float.FloatConverter as FC
+  val function go_float32 (value: F64.t) : F32.t
+    ensures { result = FC.to_float32 F32.RNE value }
+  val function go_float64 (value: F32.t) : F64.t
+    ensures { result = FC.to_float64 F64.RNE value }
+`
+
+func (t *translator) convertFloat(to, from string, value pexpr) pexpr {
+	if to == from {
+		return value
+	}
+	t.usesFloat32, t.usesFloat64, t.usesFloatConversion = true, true, true
+	if to == "F32" {
+		return t.apply("go_float32", "", value)
+	}
+	return t.apply("go_float64", "", value)
 }
 
 func isBool(typ types.Type) bool {
@@ -65,6 +133,10 @@ func sliceElem(typ types.Type) (types.Type, bool) {
 
 // whyType maps a Go type to a WhyML type.
 func (t *translator) whyType(typ types.Type, at ast.Node) string {
+	if module := floatModule(typ); module != "" {
+		t.useFloat(module)
+		return module + ".t"
+	}
 	if isInteger(typ) {
 		return "int"
 	}
@@ -88,6 +160,9 @@ func (t *translator) whyType(typ types.Type, at ast.Node) string {
 
 // zeroValue is the WhyML expression for the zero value of a Go type.
 func (t *translator) zeroValue(typ types.Type, at ast.Node) string {
+	if module := floatModule(typ); module != "" {
+		return t.floatLit(module, 0)
+	}
 	if isInteger(typ) {
 		return "0"
 	}

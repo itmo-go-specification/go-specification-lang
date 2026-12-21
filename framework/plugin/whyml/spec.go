@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"math"
 	"sort"
 	"strings"
 
@@ -50,9 +51,42 @@ const (
 )
 
 type sval struct {
-	s     string
-	kind  skind
-	goTyp types.Type
+	s      string
+	kind   skind
+	goTyp  types.Type
+	number constant.Value
+}
+
+func (v sval) floatModule() string {
+	if v.kind == sGo {
+		return floatModule(v.goTyp)
+	}
+	return ""
+}
+
+func floatOperands(left, right sval) string {
+	if module := left.floatModule(); module != "" && left.number == nil {
+		return module
+	}
+	if module := right.floatModule(); module != "" {
+		return module
+	}
+	return left.floatModule()
+}
+
+func (t *translator) asFloat(module string, v sval, e specir.Expr) string {
+	if v.number != nil {
+		value := floatValue(module, v.number)
+		if math.IsInf(value, 0) {
+			t.specErr(e, "constant overflows %s", module)
+		}
+		return t.floatLit(module, value)
+	}
+	if v.floatModule() == module {
+		return v.s
+	}
+	t.specErr(e, "expected a %s operand or an explicit conversion", module)
+	return ""
 }
 
 func (t *translator) specErr(e specir.Expr, format string, args ...interface{}) {
@@ -135,12 +169,13 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 			}
 			return sval{s: "False", kind: sBool}
 		case specir.LitInteger:
-			if e.Int < 0 {
-				return sval{s: fmt.Sprintf("(%d)", e.Int), kind: sInt}
-			}
-			return sval{s: fmt.Sprint(e.Int), kind: sInt}
+			return sval{s: intLit(fmt.Sprint(e.Int)), kind: sInt, number: constant.MakeInt64(e.Int)}
+		case specir.LitFloat:
+			return sval{number: constant.MakeFloat64(e.Float), kind: sGo, goTyp: types.Typ[types.UntypedFloat]}
+		case specir.LitReal:
+			return sval{number: constant.MakeFloat64(e.Real), kind: sGo, goTyp: types.Typ[types.UntypedFloat]}
 		default:
-			t.specErr(e, "only integer, boolean and string literals are supported")
+			t.specErr(e, "only integer, floating-point, boolean and string literals are supported")
 		}
 	case *specir.ExprVar:
 		return t.specVar(e, c)
@@ -182,7 +217,17 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		case specir.UnaryNot:
 			return sval{s: "(not " + t.pred(e.Expr, c) + ")", kind: sProp}
 		case specir.UnaryMinus:
-			return sval{s: "(- " + t.asInt(t.term(e.Expr, c), e.Expr) + ")", kind: sInt}
+			value := t.term(e.Expr, c)
+			if value.number != nil {
+				value.number = constant.UnaryOp(token.SUB, value.number, 0)
+			}
+			if module := value.floatModule(); module != "" {
+				if value.number == nil {
+					value.s = "(" + module + ".neg " + value.s + ")"
+				}
+				return value
+			}
+			return sval{s: "(- " + t.asInt(value, e.Expr) + ")", kind: sInt, number: value.number}
 		default:
 			return t.term(e.Expr, c)
 		}
@@ -234,7 +279,13 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 		if isString(cnst.Type()) {
 			return sval{s: t.stringLit(constant.StringVal(cnst.Val())), kind: sGo, goTyp: cnst.Type()}
 		}
-		return sval{s: "(" + cnst.Val().ExactString() + ")", kind: sInt}
+		if module := floatModule(cnst.Type()); module != "" {
+			if cnst.Type() == types.Typ[types.UntypedFloat] {
+				return sval{number: cnst.Val(), kind: sGo, goTyp: cnst.Type()}
+			}
+			return sval{s: t.floatLit(module, floatValue(module, cnst.Val())), kind: sGo, goTyp: cnst.Type()}
+		}
+		return sval{s: "(" + cnst.Val().ExactString() + ")", kind: sInt, number: cnst.Val()}
 	}
 	t.specErr(e, "unknown identifier %q (an expression the annotation parser did not understand is also reported this way)", e.Name)
 	return sval{}
@@ -243,7 +294,7 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 func (t *translator) lookupConst(name string) *types.Const {
 	for id, obj := range t.info.Defs {
 		if c, ok := obj.(*types.Const); ok && id.Name == name && c.Parent() == c.Pkg().Scope() {
-			if isInteger(c.Type()) || isString(c.Type()) {
+			if isInteger(c.Type()) || isString(c.Type()) || floatModule(c.Type()) != "" {
 				return c
 			}
 		}
@@ -281,8 +332,17 @@ func (t *translator) specBinary(e *specir.ExprBinary, c *specCtx) sval {
 		default:
 			return sval{s: "(not (" + l + " <-> " + r + "))", kind: sProp}
 		}
-	case specir.OpEq, specir.OpNeq:
+	case specir.OpEq, specir.OpNeq, specir.OpLt, specir.OpLe, specir.OpGt, specir.OpGe:
 		l, r := t.term(e.Left, c), t.term(e.Right, c)
+		if module := floatOperands(l, r); module != "" {
+			left := pexpr{s: t.asFloat(module, l, e.Left)}
+			right := pexpr{s: t.asFloat(module, r, e.Right)}
+			return sval{s: t.floatComparison(module, e.Op.String(), left, right).s, kind: sProp}
+		}
+		if e.Op != specir.OpEq && e.Op != specir.OpNeq {
+			ls, rs := t.asInt(l, e.Left), t.asInt(r, e.Right)
+			return sval{s: "(" + ls + " " + e.Op.String() + " " + rs + ")", kind: sProp}
+		}
 		eq, neq := "=", "<>"
 		var ls, rs string
 		switch {
@@ -306,29 +366,29 @@ func (t *translator) specBinary(e *specir.ExprBinary, c *specCtx) sval {
 			op = neq
 		}
 		return sval{s: "(" + ls + " " + op + " " + rs + ")", kind: sProp}
-	case specir.OpLt, specir.OpLe, specir.OpGt, specir.OpGe:
-		ops := map[specir.BinaryOp]string{specir.OpLt: "<", specir.OpLe: "<=", specir.OpGt: ">", specir.OpGe: ">="}
-		l := t.asInt(t.term(e.Left, c), e.Left)
-		r := t.asInt(t.term(e.Right, c), e.Right)
-		return sval{s: "(" + l + " " + ops[e.Op] + " " + r + ")", kind: sProp}
-	case specir.OpAdd, specir.OpSub, specir.OpMul:
+	case specir.OpAdd, specir.OpSub, specir.OpMul, specir.OpDiv, specir.OpMod:
 		left, right := t.term(e.Left, c), t.term(e.Right, c)
+		if module := floatOperands(left, right); module != "" {
+			if _, ok := floatOps[e.Op.String()]; !ok {
+				t.specErr(e, "operator %s is not supported for floating-point values", e.Op)
+			}
+			l := pexpr{s: t.asFloat(module, left, e.Left)}
+			r := pexpr{s: t.asFloat(module, right, e.Right)}
+			return floatTerm(module, t.floatArithmetic(module, e.Op.String(), l, r).s)
+		}
 		if e.Op == specir.OpAdd && t.isString(left) && t.isString(right) {
 			return sval{s: "(Bytes.(++) " + left.s + " " + right.s + ")", kind: sGo, goTyp: left.goTyp}
 		}
-		ops := map[specir.BinaryOp]string{specir.OpAdd: "+", specir.OpSub: "-", specir.OpMul: "*"}
 		l := t.asInt(left, e.Left)
 		r := t.asInt(right, e.Right)
-		return sval{s: "(" + l + " " + ops[e.Op] + " " + r + ")", kind: sInt}
-	case specir.OpDiv, specir.OpMod:
 		// ACSL integer division truncates towards zero, like C and Go.
-		fn := "div"
-		if e.Op == specir.OpMod {
-			fn = "mod"
+		switch e.Op {
+		case specir.OpDiv:
+			return sval{s: "(div " + l + " " + r + ")", kind: sInt}
+		case specir.OpMod:
+			return sval{s: "(mod " + l + " " + r + ")", kind: sInt}
 		}
-		l := t.asInt(t.term(e.Left, c), e.Left)
-		r := t.asInt(t.term(e.Right, c), e.Right)
-		return sval{s: "(" + fn + " " + l + " " + r + ")", kind: sInt}
+		return sval{s: "(" + l + " " + e.Op.String() + " " + r + ")", kind: sInt}
 	}
 	t.specErr(e, "operator %s is not supported in annotations", e.Op)
 	return sval{}
@@ -347,7 +407,26 @@ var specBuiltins = map[string]struct {
 	"exchange": {"exchange", 4},
 }
 
+func floatTerm(module, text string) sval {
+	kind := types.Float64
+	if module == "F32" {
+		kind = types.Float32
+	}
+	return sval{s: text, kind: sGo, goTyp: types.Typ[kind]}
+}
+
 func (t *translator) specCall(e *specir.ExprCall, c *specCtx) sval {
+	if (e.Name == "float32" || e.Name == "float64") && len(e.Args) == 1 {
+		module := "F64"
+		if e.Name == "float32" {
+			module = "F32"
+		}
+		arg := t.term(e.Args[0], c)
+		if src := arg.floatModule(); src != "" && arg.number == nil {
+			return floatTerm(module, t.convertFloat(module, src, pexpr{s: arg.s}).s)
+		}
+		return floatTerm(module, t.asFloat(module, arg, e.Args[0]))
+	}
 	if e.Name == "len" && len(e.Args) == 1 {
 		a := t.term(e.Args[0], c)
 		if a.kind == sGo {

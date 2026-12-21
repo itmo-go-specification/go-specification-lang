@@ -244,6 +244,9 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 		}
 	}
 	callee := t.calledFunc(e)
+	if t.concurrent[callee] || t.workers[callee] != nil {
+		t.unsupported(e, "ordinary calls to concurrent entries or workers are unsupported")
+	}
 	name, ok := t.funcNames[callee]
 	if !ok {
 		t.unsupported(e, "call of %s is not supported", types.ExprString(e.Fun))

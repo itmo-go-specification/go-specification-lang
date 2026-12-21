@@ -1,0 +1,61 @@
+module Progress
+  use int.Int
+  use channel.History
+
+  (* Process numbers are local to one abstract execution. *)
+  type run
+  type wire = { world: run; name: int; writer: int; reader: int }
+  type action = Put int int | Get int | Done
+  type process = { execution: run; pid: int; due: action }
+
+  let function start (r: run) (p: int) (a: action) : process =
+    { execution = r; pid = p; due = a }
+
+  let function link (r: run) (c s d: int) : wire =
+    { world = r; name = c; writer = s; reader = d }
+
+  predicate exclusive (w: wire) (writers readers: int -> bool) =
+    w.writer <> w.reader /\
+    (forall p. writers p -> p = w.writer) /\
+    (forall p. readers p -> p = w.reader)
+
+  predicate ready (w: wire) (s d: process) =
+    w.writer <> w.reader /\ s.execution = w.world = d.execution /\
+    s.pid = w.writer /\ d.pid = w.reader /\
+    (exists x. s.due = Put w.name x) /\ d.due = Get w.name
+
+  predicate handled (p: process) (w: wire) (before after: channel) =
+    p.execution = w.world /\ prefix before after /\
+    after.cursor = before.cursor + 1 /\
+    ((p.pid = w.writer /\ p.due = Put w.name (last after)) \/
+     (p.pid = w.reader /\ p.due = Get w.name))
+
+  predicate decreases (fulfilled: bool) (before after: int) =
+    fulfilled \/ (0 <= before /\ 0 <= after < before)
+
+  let ghost sync (w: wire) (q: channel) (s d: process) : channel
+    requires { ready w s d /\ 0 <= q.cursor }
+    ensures { handled s w q result /\ handled d w q result }
+    ensures { s.due = Put w.name (last result) }
+    ensures { result = enqueue q (last result) }
+  = match s.due with
+    | Put _ x -> let post = send q x in
+                 let y = recv q post in
+                 assert { x = y }; post
+    | _ -> absurd
+    end
+
+  let ghost transfer (w: wire) (q: channel) (s d: process) (x: int) : channel
+    requires { ready w s d /\ s.due = Put w.name x /\ 0 <= q.cursor }
+    ensures { handled s w q result /\ handled d w q result }
+    ensures { result = enqueue q x /\ last result = x }
+  = sync w q s d
+
+  (* Exclusive handoff after the previous writer has synchronized. *)
+  let ghost delegate (w: wire) (before after: channel) (p: process) (child: int) : wire
+    requires { handled p w before after /\ p.pid = w.writer }
+    requires { child <> w.writer /\ child <> w.reader }
+    ensures { result = link w.world w.name child w.reader }
+    ensures { result.writer <> p.pid /\ before.cursor < after.cursor }
+  = { w with writer = child }
+end

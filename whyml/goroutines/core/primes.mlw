@@ -1,0 +1,51 @@
+module Primes
+  use int.Int
+  use number.Divisibility
+  use number.Prime
+
+  predicate clear (lo n: int) =
+    forall p. 2 <= p < lo -> prime p -> not (divides p n)
+
+  lemma sufficient: forall n. 2 <= n -> clear n n -> prime n
+
+  predicate gap (lo hi: int) =
+    forall p. lo <= p < hi -> not (prime p)
+
+  let lemma survive (lo p n: int)
+    requires { 2 <= lo <= p <= n /\ clear lo n /\ gap lo p }
+    ensures { clear p n }
+  = ()
+
+  let lemma first_prime (lo n: int)
+    requires { 2 <= lo <= n /\ clear lo n /\ gap lo n }
+    ensures { prime n }
+  = survive lo n n
+
+  let rec ghost factorial (n: int) : int
+    requires { 1 <= n }
+    ensures { 1 <= result /\ forall d. 1 <= d <= n -> divides d result }
+    variant { n }
+  = if n = 1 then 1 else n * factorial (n-1)
+
+  let rec ghost factor (m d: int) : int
+    requires { 2 <= d <= m }
+    requires { forall k. 2 <= k < d -> not (divides k m) }
+    ensures { prime result /\ divides result m /\ result <= m }
+    variant { m - d }
+  = if divides d m then begin
+      assert { forall k. 2 <= k < d -> divides k d -> divides k m };
+      d
+    end else factor m (d+1)
+
+  let ghost larger (n: int) : int
+    requires { 1 <= n }
+    ensures { n < result /\ prime result }
+  = let f = factorial n in
+    let p = factor (f+1) 2 in
+    if p <= n then begin
+      assert { divides p f };
+      assert { divides p ((f+1)-f) };
+      absurd
+    end;
+    p
+end

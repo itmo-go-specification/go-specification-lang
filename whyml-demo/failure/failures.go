@@ -67,7 +67,7 @@ func Last(a []int) int {
   ensures \result == 1;
 */
 func Order(a []int) int {
-	return bump(a) - bump(a)
+	return bump(a) - bump(a) //nolint:staticcheck // SA4000 Each call mutates a[0], so evaluation order matters.
 }
 
 // bump increments a[0] and returns its new value.

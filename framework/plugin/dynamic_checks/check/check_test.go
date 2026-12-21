@@ -16,6 +16,20 @@ func TestEqualSupportsNonComparableValues(t *testing.T) {
 	}
 }
 
+func TestSeparated(t *testing.T) {
+	var pair struct{ a, b int }
+	var ptr *int
+	if !Separated(&pair.a, &pair.b) {
+		t.Fatal("adjacent fields are disjoint")
+	}
+	if Separated(&pair.b, &pair) {
+		t.Fatal("a field overlaps its containing struct")
+	}
+	if Separated(&pair.a, ptr) || Separated(nil, &pair.b) {
+		t.Fatal("nil pointers do not designate storage")
+	}
+}
+
 func TestCheckAt_TrueCondition_NoPanic(t *testing.T) {
 	t.Setenv(modeEnv, "panic")
 	CheckAt(true, "test", 1)

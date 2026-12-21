@@ -159,7 +159,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			if !u.pos.IsValid() {
 				pos = t.fset.Position(f.decl.Pos())
 			}
-			t.diags = append(t.diags, Diagnostic{Pos: pos, Message: fmt.Sprintf("%s (function %s not translated)", u.msg, f.decl.Name.Name)})
+			t.diags = append(t.diags, Diagnostic{Pos: pos, Manual: u.manual && t.astData.TryGetNodeInfo(f.decl) == nil, Message: fmt.Sprintf("%s (function %s not translated)", u.msg, f.decl.Name.Name)})
 			out = fmt.Sprintf("(* %s: not translated: %s *)\n", f.decl.Name.Name, strings.ReplaceAll(u.msg, "*)", "* )"))
 		}
 	}()
@@ -176,7 +176,14 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	t.pushScope()
 
 	var header strings.Builder
-	fmt.Fprintf(&header, "%s %s", kwPlaceholder, f.name)
+	world := ""
+	if t.concurrent[f.obj] {
+		t.usesChannels = true
+		world = t.fresh("world")
+		fmt.Fprintf(&header, "%s ghost %s (%s: P.run)", kwPlaceholder, f.name, world)
+	} else {
+		fmt.Fprintf(&header, "%s %s", kwPlaceholder, f.name)
+	}
 
 	var prologue []string
 	var params []*ast.Ident
@@ -267,11 +274,16 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			t.warn(f.decl, "assigns clauses are not translated; Why3 computes the written locations itself")
 		}
 	}
-	if diverges {
+	if diverges && world == "" {
 		contract = append(contract, "diverges")
 	}
 
-	body := t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
+	var body []string
+	if world != "" {
+		body = t.protocolBody(f, world)
+	} else {
+		body = t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
+	}
 	t.popScope()
 
 	var sb strings.Builder
@@ -285,6 +297,9 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	}
 	for _, l := range body {
 		sb.WriteString("  " + l + "\n")
+	}
+	if world != "" {
+		return sb.String()
 	}
 	if res.Len() > 0 {
 		// Go requires a terminating statement, so this point is unreachable.

@@ -20,6 +20,10 @@ func Walk(expr Expr, visitor Visitor) {
 	case *ExprIndex:
 		Walk(e.Base, visitor)
 		Walk(e.Index, visitor)
+	case *ExprSlice:
+		Walk(e.Base, visitor)
+		Walk(e.Low, visitor)
+		Walk(e.High, visitor)
 	case *ExprCall:
 		for _, arg := range e.Args {
 			Walk(arg, visitor)

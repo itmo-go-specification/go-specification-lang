@@ -9,21 +9,25 @@ whyml-demo/
   sort/insertion_sort.go     insertion sort: result sorted + permutation of input
   behaviors/behaviors.go     named behaviors: a partition, a gap and an overlap
   success/control_flow.go    if/switch/for/range, break/continue/labels, \old, multiple results
+  success/strings.go         equality, length, concatenation, byte indexing and substrings
   failure/failures.go        bugs and wrong contracts that Why3 must reject
 ```
 
-Each `.go` file has its generated `.mlw` file next to it. These are plain Why3 modules and can be
+Each `.go` file has its generated WhyML next to it. For example, compare
+[strings.go](success/strings.go) with [strings.mlw](success/strings.mlw).
+The `.mlw` files are plain Why3 modules and can be
 proved without the plugin (or opened in `why3 ide`):
 
 ```sh
 ./tools/dev exec bash -lc 'cd whyml-demo/sort && why3 prove -P cvc5 -t 30 -a split_vc insertion_sort.mlw'
+./tools/dev exec bash -lc 'cd whyml-demo/success && why3 prove -P z3 -a split_vc strings.mlw'
 ```
 
 `TestDemoModulesUpToDate` fails when they no longer match the translator;
 regenerate them with the plugin (the default output is next to the source):
 
 ```sh
-./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow behaviors/behaviors failure/failures; do
+./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings behaviors/behaviors failure/failures; do
     ./build/framework file --plugin whyml ../whyml-demo/$f.go; done'
 ```
 
@@ -104,6 +108,17 @@ predicates over slices:
 | `permutation_range(a,b,l,u)` | `permut_sub a b l u`                        |
 | `exchange(a, b, i, j)`       | `exchange a b i j`                          |
 
+Go code and annotations support string equality (`==`, `!=`), concatenation
+(`s + t`), indexing (`s[i]`) and substrings (`s[i:j]`, `s[:j]`, `s[i:]`, `s[:]`).
+Use `len(s)` to compare lengths with `==`, `!=`, `<`, `<=`, `>` or `>=`.
+Go code also supports `s += t`.
+
+```go
+/*@ requires 0 <= n && n <= len(s);
+    ensures len(\result) == n; */
+func Prefix(s string, n int) string { return s[:n] }
+```
+
 ### Named behaviors
 
 A behavior applies when all its `assumes` predicates hold at function entry.
@@ -169,7 +184,7 @@ The translation keeps the Go semantics where the two languages differ:
   caller.
 - **Named results** start with their zero value; a bare `return` returns them.
 - **Run-time panics** are proof obligations: division by zero
-  (`mach.int.Int`), index out of range (`array.Array`), and explicit `panic`
+  (`mach.int.Int`), out-of-bounds indexing or slicing, and explicit `panic`
   (must be unreachable).
 - **Division:** `/` truncates towards zero and `%` has the sign of the dividend
   (`int.ComputerDivision`), unlike Euclidean division.
@@ -178,6 +193,9 @@ The translation keeps the Go semantics where the two languages differ:
   callers of such functions get `diverges`. Range loops get the variant
   `len(x) - i` automatically.
 - Slices are mutable references, like Why3 arrays.
+- **Strings** are immutable sequences of bytes (`seq.Seq`). `len(s)` counts
+  bytes, not Unicode code points. `s[i]` reads one byte (`0 <= i < len(s)`);
+  `s[i:j]` excludes the upper bound and may be empty (`0 <= i <= j <= len(s)`).
 
 ## Not modelled yet
 
@@ -185,10 +203,10 @@ The translation keeps the Go semantics where the two languages differ:
   WhyML `int`; Go integers wrap around (two's complement), so programs that
   overflow can be proved wrongly. Conversions between integer types are the
   identity. Bit operations and shifts are rejected.
-- Slicing `a[i:j]`, `append`, capacity, the `nil` literal (a zero-valued
-  slice variable is an empty array), strings, floats, maps,
-  structs, pointers, methods, closures, `defer`, general-purpose concurrency, and
-  `fallthrough`.
+- Lexicographic string comparisons, slicing arrays or slices, `append`,
+  capacity, the `nil` literal (a zero-valued slice variable is an empty array),
+  floats, maps, structs, pointers, methods, closures, `defer`, general-purpose
+  concurrency, and `fallthrough`.
 - `assigns`/`loop assigns` (Why3 computes the written locations itself).
 
 Unsupported constructs are reported at their source position. Critical

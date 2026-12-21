@@ -542,6 +542,15 @@ func (b *ACSLBuilder) VisitArray_access_term(ctx *acsl.Array_access_termContext)
 	}
 }
 
+func (b *ACSLBuilder) VisitSlice_term(ctx *acsl.Slice_termContext) interface{} {
+	return &specir.ExprSlice{
+		BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)},
+		Base:     b.termToExpr(ctx.Term(0)),
+		Low:      b.termToExpr(ctx.GetLow()),
+		High:     b.termToExpr(ctx.GetHigh()),
+	}
+}
+
 // term: t ? t1 : t2
 func (b *ACSLBuilder) VisitTernary_cond_term(ctx *acsl.Ternary_cond_termContext) interface{} {
 	log.Debug("VisitTernary_cond_term text:", ctx.GetText())

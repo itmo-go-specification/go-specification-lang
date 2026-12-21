@@ -58,6 +58,134 @@ func assertContains(t *testing.T, got string, wants ...string) {
 	}
 }
 
+func TestStringComparisons(t *testing.T) {
+	got, diags := translateSource(t, `package p
+const word = "\xc3\xa9"
+/*@ requires left != "";
+    ensures \result <==> (left == right && left != word);
+*/
+func same(left, right string) bool { return left == right && left != word }
+/*@ ensures \result == 2; */
+func size() int { value := word; return len(value) }
+func empty() string { var value string; return value }
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got,
+		"(go_string_equal left right)", "(not (go_string_equal left",
+		"(left = right)", "(left <> (Bytes.empty",
+		"(Bytes.cons (195:go_octet) (Bytes.cons (169:go_octet)",
+		"(Bytes.length value)",
+	)
+}
+
+const stringOperations = `package p
+/*@ ensures \result == left + right;
+    ensures len(\result) == len(left) + len(right); */
+func join(left, right string) string { left += right; return left }
+/*@ requires 0 <= idx && idx < len(text);
+    ensures \result == text[idx];
+    ensures 0 <= \result && \result <= 255; */
+func at(text string, idx int) byte { return text[idx] }
+/*@ requires 0 <= lo && lo <= hi && hi <= len(text);
+    ensures \result == text[lo:hi];
+    ensures len(\result) == hi - lo; */
+func part(text string, lo, hi int) string { return text[lo:hi] }
+/*@ requires 0 <= split && split <= len(text);
+    ensures \result == text[split:] + text[:split]; */
+func rotate(text string, split int) string { return text[split:] + text[:split] }
+/*@ ensures \result == text[:]; */
+func full(text string) string { return text[:] }
+/*@ ensures \result == 169; */
+func octet() byte { text := "\xc3\xa9"; return text[1:][0] }
+`
+
+func TestStringOperations(t *testing.T) {
+	got, diags := translateSource(t, stringOperations)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got,
+		"requires { 0 <= idx < Bytes.length text }",
+		"(Bytes.(++) left right)", "(go_byte_at text idx)",
+		"(Bytes.([..]) text lo hi)", "(Bytes.([_..]) text split)",
+		"(Bytes.([..]) text 0 split)", "(result = text)",
+		"(go_byte_at (Bytes.([_..]) text 1) 0)",
+	)
+}
+
+func TestProveStringOperations(t *testing.T) {
+	if _, err := exec.LookPath("why3"); err != nil {
+		t.Skip("why3 not installed")
+	}
+	got, diags := translateSource(t, stringOperations)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	mlw := filepath.Join(t.TempDir(), "strings.mlw")
+	if err := os.WriteFile(mlw, []byte(got), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := NewWhyMLPlugin().prover
+	cfg.Provers = []string{"z3"}
+	goals, err := Prove(t.Context(), cfg, mlw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(goals) == 0 {
+		t.Fatal("no verification conditions generated")
+	}
+	for _, goal := range goals {
+		if !goal.Proved {
+			t.Error(goal.String())
+		}
+	}
+}
+
+func TestStringSliceEvaluationOrder(t *testing.T) {
+	got, diags := translateSource(t, `package p
+func source() string { return "abc" }
+func start() int { return 1 }
+func stop() int { return 2 }
+func bounded() string { return source()[start():stop()] }
+func suffix() string { return source()[start():] }
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got,
+		"let o1 = (source ()) in let o2 = (start ()) in let o3 = (stop ()) in",
+		"let o1 = (source ()) in let o2 = (start ()) in (Bytes.([_..]) o1 o2)",
+	)
+}
+
+func TestStringLengthOperators(t *testing.T) {
+	for _, op := range []string{"<", ">", "<=", ">=", "==", "!="} {
+		t.Run(op, func(t *testing.T) {
+			comparison := "len(text) " + op + " len(data)"
+			got, diags := translateSource(t, `package p
+/*@ requires `+comparison+`; */
+func check(text string, data []int) bool { return `+comparison+` }
+`)
+			if len(diags) != 0 {
+				t.Fatal(diags)
+			}
+			if op == "!=" {
+				assertContains(t, got,
+					"(not ((Bytes.length text) = (length data)))",
+					"((Bytes.length text) <> (length data))",
+				)
+			} else {
+				want := "((Bytes.length text) " + strings.ReplaceAll(op, "==", "=") + " (length data))"
+				if strings.Count(got, want) != 2 {
+					t.Errorf("missing comparison %s in code or contract:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
 func TestCallsEvaluatedLeftToRight(t *testing.T) {
 	got, _ := translateSource(t, `package p
 func f(x int) int { return x }

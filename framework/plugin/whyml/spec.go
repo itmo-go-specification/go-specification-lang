@@ -2,6 +2,7 @@ package whyml
 
 import (
 	"fmt"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"sort"
@@ -76,6 +77,10 @@ func (t *translator) isBoolean(v sval) bool {
 	return v.kind == sBool || v.kind == sProp || v.kind == sGo && isBool(v.goTyp)
 }
 
+func (t *translator) isString(v sval) bool {
+	return v.kind == sGo && isString(v.goTyp)
+}
+
 // asInt is an integer term.
 func (t *translator) asInt(v sval, e specir.Expr) string {
 	if !t.isNumeric(v) {
@@ -116,6 +121,8 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 	switch e := e.(type) {
 	case *specir.ExprLiteral:
 		switch e.Kind {
+		case specir.LitString:
+			return sval{s: t.stringLit(e.Str), kind: sGo, goTyp: types.Typ[types.String]}
 		case specir.LitBool:
 			if e.Bool {
 				return sval{s: "True", kind: sBool}
@@ -127,7 +134,7 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 			}
 			return sval{s: fmt.Sprint(e.Int), kind: sInt}
 		default:
-			t.specErr(e, "only integer and boolean literals are supported")
+			t.specErr(e, "only integer, boolean and string literals are supported")
 		}
 	case *specir.ExprVar:
 		return t.specVar(e, c)
@@ -150,12 +157,20 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		return v
 	case *specir.ExprIndex:
 		base := t.term(e.Base, c)
-		elem, ok := sliceElem(base.goTyp)
-		if base.kind != sGo || !ok {
-			t.specErr(e, "indexing requires a slice in %s", specir.Format(e))
-		}
 		idx := t.asInt(t.term(e.Index, c), e.Index)
+		if t.isString(base) {
+			return sval{s: "(go_byte_at " + base.s + " " + idx + ")", kind: sInt}
+		}
+		if base.kind != sGo {
+			t.specErr(e, "indexing requires a string or slice")
+		}
+		elem, ok := sliceElem(base.goTyp)
+		if !ok {
+			t.specErr(e, "indexing requires a string or slice in %s", specir.Format(e))
+		}
 		return sval{s: base.s + "[" + idx + "]", kind: sGo, goTyp: elem}
+	case *specir.ExprSlice:
+		return t.specSlice(e, c)
 	case *specir.ExprUnary:
 		switch e.Op {
 		case specir.UnaryNot:
@@ -209,8 +224,10 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 		}
 		return sval{s: name, kind: sGo, goTyp: v.typ}
 	}
-	// a package-level integer constant
 	if cnst := t.lookupConst(e.Name); cnst != nil {
+		if isString(cnst.Type()) {
+			return sval{s: t.stringLit(constant.StringVal(cnst.Val())), kind: sGo, goTyp: cnst.Type()}
+		}
 		return sval{s: "(" + cnst.Val().ExactString() + ")", kind: sInt}
 	}
 	t.specErr(e, "unknown identifier %q (an expression the annotation parser did not understand is also reported this way)", e.Name)
@@ -220,12 +237,28 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 func (t *translator) lookupConst(name string) *types.Const {
 	for id, obj := range t.info.Defs {
 		if c, ok := obj.(*types.Const); ok && id.Name == name && c.Parent() == c.Pkg().Scope() {
-			if isInteger(c.Type()) {
+			if isInteger(c.Type()) || isString(c.Type()) {
 				return c
 			}
 		}
 	}
 	return nil
+}
+
+func (t *translator) specSlice(e *specir.ExprSlice, c *specCtx) sval {
+	base := t.term(e.Base, c)
+	if !t.isString(base) {
+		t.specErr(e, "slicing requires a string")
+	}
+	var low, high pexpr
+	if e.Low != nil {
+		low.s = t.asInt(t.term(e.Low, c), e.Low)
+	}
+	if e.High != nil {
+		high.s = t.asInt(t.term(e.High, c), e.High)
+	}
+	base.s = t.substring("", pexpr{s: base.s}, low, high).s
+	return base
 }
 
 func (t *translator) specBinary(e *specir.ExprBinary, c *specCtx) sval {
@@ -256,7 +289,8 @@ func (t *translator) specBinary(e *specir.ExprBinary, c *specCtx) sval {
 				p = "(not " + p + ")"
 			}
 			return sval{s: p, kind: sProp}
-		case l.kind == sGo && r.kind == sGo && types.Identical(l.goTyp, r.goTyp):
+		case t.isString(l) && t.isString(r),
+			l.kind == sGo && r.kind == sGo && types.Identical(l.goTyp, r.goTyp):
 			ls, rs = l.s, r.s
 		default:
 			t.specErr(e, "cannot compare the operands of %s", specir.Format(e))
@@ -272,9 +306,13 @@ func (t *translator) specBinary(e *specir.ExprBinary, c *specCtx) sval {
 		r := t.asInt(t.term(e.Right, c), e.Right)
 		return sval{s: "(" + l + " " + ops[e.Op] + " " + r + ")", kind: sProp}
 	case specir.OpAdd, specir.OpSub, specir.OpMul:
+		left, right := t.term(e.Left, c), t.term(e.Right, c)
+		if e.Op == specir.OpAdd && t.isString(left) && t.isString(right) {
+			return sval{s: "(Bytes.(++) " + left.s + " " + right.s + ")", kind: sGo, goTyp: left.goTyp}
+		}
 		ops := map[specir.BinaryOp]string{specir.OpAdd: "+", specir.OpSub: "-", specir.OpMul: "*"}
-		l := t.asInt(t.term(e.Left, c), e.Left)
-		r := t.asInt(t.term(e.Right, c), e.Right)
+		l := t.asInt(left, e.Left)
+		r := t.asInt(right, e.Right)
 		return sval{s: "(" + l + " " + ops[e.Op] + " " + r + ")", kind: sInt}
 	case specir.OpDiv, specir.OpMod:
 		// ACSL integer division truncates towards zero, like C and Go.
@@ -306,10 +344,12 @@ var specBuiltins = map[string]struct {
 func (t *translator) specCall(e *specir.ExprCall, c *specCtx) sval {
 	if e.Name == "len" && len(e.Args) == 1 {
 		a := t.term(e.Args[0], c)
-		if _, ok := sliceElem(a.goTyp); a.kind != sGo || !ok {
-			t.specErr(e, "len expects a slice")
+		if a.kind == sGo {
+			if fn := lengthFunc(a.goTyp); fn != "" {
+				return sval{s: "(" + fn + " " + a.s + ")", kind: sInt}
+			}
 		}
-		return sval{s: "(length " + a.s + ")", kind: sInt}
+		t.specErr(e, "len expects a slice or string")
 	}
 	args := make([]string, len(e.Args))
 	argVals := make([]sval, len(e.Args))

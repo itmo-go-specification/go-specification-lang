@@ -104,6 +104,17 @@ predicates over slices:
 | `permutation_range(a,b,l,u)` | `permut_sub a b l u`                        |
 | `exchange(a, b, i, j)`       | `exchange a b i j`                          |
 
+Go code and annotations support string equality (`==`, `!=`), concatenation
+(`s + t`), indexing (`s[i]`) and substrings (`s[i:j]`, `s[:j]`, `s[i:]`, `s[:]`).
+Use `len(s)` to compare lengths with `==`, `!=`, `<`, `<=`, `>` or `>=`.
+Go code also supports `s += t`.
+
+```go
+/*@ requires 0 <= n && n <= len(s);
+    ensures len(\result) == n; */
+func Prefix(s string, n int) string { return s[:n] }
+```
+
 ## Go vs WhyML semantics
 
 The translation keeps the Go semantics where the two languages differ:
@@ -128,7 +139,7 @@ The translation keeps the Go semantics where the two languages differ:
   caller.
 - **Named results** start with their zero value; a bare `return` returns them.
 - **Run-time panics** are proof obligations: division by zero
-  (`mach.int.Int`), index out of range (`array.Array`), and explicit `panic`
+  (`mach.int.Int`), out-of-bounds indexing or slicing, and explicit `panic`
   (must be unreachable).
 - **Division:** `/` truncates towards zero and `%` has the sign of the dividend
   (`int.ComputerDivision`), unlike Euclidean division.
@@ -137,6 +148,9 @@ The translation keeps the Go semantics where the two languages differ:
   callers of such functions get `diverges`. Range loops get the variant
   `len(x) - i` automatically.
 - Slices are mutable references, like Why3 arrays.
+- **Strings** are immutable sequences of bytes (`seq.Seq`). `len(s)` counts
+  bytes, not Unicode code points. `s[i]` reads one byte (`0 <= i < len(s)`);
+  `s[i:j]` excludes the upper bound and may be empty (`0 <= i <= j <= len(s)`).
 
 ## Not modelled yet
 
@@ -144,10 +158,10 @@ The translation keeps the Go semantics where the two languages differ:
   WhyML `int`; Go integers wrap around (two's complement), so programs that
   overflow can be proved wrongly. Conversions between integer types are the
   identity. Bit operations and shifts are rejected.
-- Slicing `a[i:j]`, `append`, capacity, the `nil` literal (a zero-valued
-  slice variable is an empty array), strings, floats, maps,
-  structs, pointers, methods, closures, `defer`, general-purpose concurrency, and
-  `fallthrough`.
+- Lexicographic string comparisons, slicing arrays or slices, `append`,
+  capacity, the `nil` literal (a zero-valued slice variable is an empty array),
+  floats, maps, structs, pointers, methods, closures, `defer`, general-purpose
+  concurrency, and `fallthrough`.
 - `assigns`/`loop assigns` (Why3 computes the written locations itself).
 
 Unsupported constructs are reported at their source position. Critical

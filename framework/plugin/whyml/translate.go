@@ -85,6 +85,7 @@ type translator struct {
 	graph   strings.Builder
 
 	usesSlices   bool
+	usesStrings  bool
 	usesChannels bool
 	concurrent   map[*types.Func]bool
 	workers      map[*types.Func]*funcDecl
@@ -173,6 +174,7 @@ var whymlKeywords = map[string]bool{
 	"variant": true, "while": true, "with": true, "writes": true,
 	// identifiers of the generated code and imported theories
 	"length": true, "elts": true, "div": true, "mod": true, "permut_all": true,
+	"go_string_equal": true, "go_byte_at": true,
 	"permut_sub": true, "permut": true, "exchange": true, "power": true,
 }
 
@@ -326,6 +328,9 @@ func (t *translator) module() string {
 		sb.WriteString("  use array.ArraySwap\n")
 		sb.WriteString("  use array.ArrayExchange\n")
 		sb.WriteString("  use array.ArrayPermut\n")
+	}
+	if t.usesStrings {
+		sb.WriteString(stringPrelude)
 	}
 	sb.WriteString("\n")
 	for _, e := range t.exceptions {

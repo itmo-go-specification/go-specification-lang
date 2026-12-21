@@ -59,6 +59,7 @@ term
     : literal                                           # literal_term
     | poly_id                                           # variable_term
     | term '[' term ']'                                 # array_access_term
+    | term '[' low=term? ':' high=term? ']'             # slice_term
     | '{' term '\\with' '[' term ']' '=' term '}'       # array_func_modifier_term
     | term '.' id                                       # structure_field_access_term
     | '{' term '\\with' '.' id '=' term '}'             # field_func_modifier_term

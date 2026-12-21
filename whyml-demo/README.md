@@ -8,22 +8,25 @@ front end (`framework/gosl`) and translated from its IR.
 whyml-demo/
   sort/insertion_sort.go     insertion sort: result sorted + permutation of input
   success/control_flow.go    if/switch/for/range, break/continue/labels, \old, multiple results
+  success/strings.go         equality, length, concatenation, byte indexing and substrings
   failure/failures.go        bugs and wrong contracts that Why3 must reject
 ```
 
-Each of these three `.go` files has its generated WhyML next to it (`insertion_sort.mlw`,
-`control_flow.mlw`, `failures.mlw`). They are plain Why3 modules and can be
+Each `.go` file has its generated WhyML next to it. For example, compare
+[strings.go](success/strings.go) with [strings.mlw](success/strings.mlw).
+The `.mlw` files are plain Why3 modules and can be
 proved without the plugin (or opened in `why3 ide`):
 
 ```sh
 ./tools/dev exec bash -lc 'cd whyml-demo/sort && why3 prove -P cvc5 -t 30 -a split_vc insertion_sort.mlw'
+./tools/dev exec bash -lc 'cd whyml-demo/success && why3 prove -P z3 -a split_vc strings.mlw'
 ```
 
 `TestDemoModulesUpToDate` fails when they no longer match the translator;
 regenerate them with the plugin (the default output is next to the source):
 
 ```sh
-./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow failure/failures; do
+./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings failure/failures; do
     ./build/framework file --plugin whyml ../whyml-demo/$f.go; done'
 ```
 

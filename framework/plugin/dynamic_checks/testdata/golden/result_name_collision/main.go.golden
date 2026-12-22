@@ -1,0 +1,21 @@
+package main
+
+import checks "gpma/framework/plugin/dynamic_checks/check"
+
+/*@ ensures \true; */
+func value(__result_0 int) int {
+	var __result_1 int
+	defer func() {
+		checks.CheckAt(true, "../../../samples/projects/result_name_collision/main.go", 3, "postcondition")
+	}()
+	{
+		__result_1 = __result_0
+		return __result_1
+	}
+}
+
+func main() {
+	if value(7) != 7 {
+		panic("value(7) must return 7")
+	}
+}

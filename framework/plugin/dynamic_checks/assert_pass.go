@@ -52,11 +52,11 @@ func resolveAssertionTypes(astData *data.ASTData) *types.Package {
 	return nil
 }
 
-func (c *contractConverter) withLocalVarTypes(pkg *types.Package, pos token.Pos, expr specir.Expr) *contractConverter {
+func (c *contractConverter) withLocalVarTypes(pkg *types.Package, scopePos, pos token.Pos, expr specir.Expr) *contractConverter {
 	if pkg == nil {
 		return c
 	}
-	scope := pkg.Scope().Innermost(pos)
+	scope := pkg.Scope().Innermost(scopePos)
 	if scope == nil {
 		return c
 	}
@@ -77,24 +77,87 @@ func (c *contractConverter) withLocalVarTypes(pkg *types.Package, pos token.Pos,
 	return &local
 }
 
+func lastNonEmptyStmt(node ast.Node) ast.Stmt {
+	var list []ast.Stmt
+	switch n := node.(type) {
+	case *ast.BlockStmt:
+		list = n.List
+	case *ast.CaseClause:
+		list = n.Body
+	case *ast.CommClause:
+		list = n.Body
+	}
+	for i := len(list) - 1; i >= 0; i-- {
+		if _, empty := list[i].(*ast.EmptyStmt); !empty {
+			return list[i]
+		}
+	}
+	return nil
+}
+
+// A statement after return or fallthrough can invalidate otherwise valid Go.
+// In a function with results, the final statement must also terminate along
+// every branch. Follow just those branches, stopping at loops and earlier
+// statements where the end of a block can still be reached.
+func unreachableBlockEnd(node ast.Node, parents []ast.Node) bool {
+	switch lastNonEmptyStmt(node).(type) {
+	case *ast.ReturnStmt, *ast.BranchStmt:
+		return true
+	}
+	for i := len(parents) - 1; i >= 0; i-- {
+		switch parent := parents[i].(type) {
+		case *ast.FuncDecl:
+			return parent.Type.Results.NumFields() > 0
+		case *ast.FuncLit:
+			return parent.Type.Results.NumFields() > 0
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
+			switch node.(type) {
+			case *ast.CaseClause, *ast.CommClause:
+				// Every clause of a terminating switch or select must terminate.
+			default:
+				if lastNonEmptyStmt(parent) != node {
+					return false
+				}
+			}
+		case *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.LabeledStmt:
+			// Termination is required if the enclosing statement must terminate.
+		default:
+			return false
+		}
+		node = parents[i]
+	}
+	return false
+}
+
 func applyAssertsToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl, pkg *types.Package) bool {
 	conv := newContractConverter()
 	conv.SetFuncVarTypes(funcDecl)
-	hasAsserts := false
+	file := astData.FileSet.File(funcDecl.Pos())
 
-	ast.Inspect(funcDecl.Body, func(n ast.Node) bool {
-		if n == nil {
+	// A block can own assertions both before its opening brace and just
+	// before its closing brace. Only collect snapshots for emitted checks.
+	type site struct {
+		node     ast.Node
+		trailing bool
+	}
+	asserts := make(map[site][]*specir.AssertSpec)
+	ast.PreorderStack(funcDecl.Body, []ast.Node{funcDecl}, func(n ast.Node, parents []ast.Node) bool {
+		info := astData.TryGetNodeInfo(n)
+		if info == nil || len(info.Asserts) == 0 {
 			return true
 		}
-		if info := astData.TryGetNodeInfo(n); info != nil {
-			for _, assert := range info.Asserts {
-				hasAsserts = true
-				conv.CollectOld(assert.Assertion.Expr)
+		offset := file.Offset(n.Pos())
+		for _, assert := range info.Asserts {
+			at := site{node: n, trailing: assert.Span.Start > offset}
+			if at.trailing && unreachableBlockEnd(n, parents) {
+				continue
 			}
+			asserts[at] = append(asserts[at], assert)
+			conv.CollectOld(assert.Assertion.Expr)
 		}
 		return true
 	})
-	if !hasAsserts {
+	if len(asserts) == 0 {
 		return false
 	}
 
@@ -109,30 +172,40 @@ func applyAssertsToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl, pkg *type
 	}
 	funcDecl.Body.List = append(snapshots, funcDecl.Body.List...)
 
-	insertAsserts := func(list []ast.Stmt) []ast.Stmt {
+	appendAsserts := func(list []ast.Stmt, node ast.Stmt, trailing bool) []ast.Stmt {
+		for _, assert := range asserts[site{node: node, trailing: trailing}] {
+			pos := file.Pos(assert.Span.Start)
+			scopePos := pos
+			if trailing {
+				// A trailing comment can lie past the end of a case clause's
+				// Go scope. Look up names in the owner at the assertion position.
+				scopePos = node.Pos()
+			}
+			expr := assert.Assertion.Expr
+			condition := conv.withLocalVarTypes(pkg, scopePos, pos, expr).Convert(expr)
+			check := createCheckCall(condition, "assertion", assert.Assertion.Label, assert.StartPos)
+			list = append(list, &ast.ExprStmt{X: check})
+		}
+		return list
+	}
+
+	insertAsserts := func(owner ast.Stmt, list []ast.Stmt) []ast.Stmt {
 		newList := make([]ast.Stmt, 0, len(list))
 		for _, stmt := range list {
-			if info := astData.TryGetNodeInfo(stmt); info != nil {
-				for _, assert := range info.Asserts {
-					expr := assert.Assertion.Expr
-					condition := conv.withLocalVarTypes(pkg, stmt.Pos(), expr).Convert(expr)
-					checkStmt := &ast.ExprStmt{X: createCheckCall(condition, "assertion", assert.Assertion.Label, assert.StartPos)}
-					newList = append(newList, checkStmt)
-				}
-			}
+			newList = appendAsserts(newList, stmt, false)
 			newList = append(newList, stmt)
 		}
-		return newList
+		return appendAsserts(newList, owner, true)
 	}
 
 	ast.Inspect(funcDecl.Body, func(n ast.Node) bool {
 		switch stmt := n.(type) {
 		case *ast.BlockStmt:
-			stmt.List = insertAsserts(stmt.List)
+			stmt.List = insertAsserts(stmt, stmt.List)
 		case *ast.CaseClause:
-			stmt.Body = insertAsserts(stmt.Body)
+			stmt.Body = insertAsserts(stmt, stmt.Body)
 		case *ast.CommClause:
-			stmt.Body = insertAsserts(stmt.Body)
+			stmt.Body = insertAsserts(stmt, stmt.Body)
 		}
 		return true
 	})

@@ -8,6 +8,79 @@ import (
 	"testing"
 )
 
+func TestDynamicChecksAssertBeforeClosingBrace(t *testing.T) {
+	t.Run("empty function", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+func main() {
+	/*@ assert \false; */
+}
+`)
+		if err == nil || !strings.Contains(output, "panic: check failed at ") || !strings.Contains(output, "input.go:3: assertion") {
+			t.Fatalf("expected assertion failure at input.go:3, got %v\n%s", err, output)
+		}
+	})
+
+	t.Run("nested block", func(t *testing.T) {
+		const source = `package main
+func main() {
+	{
+		x := 7
+		_ = x
+		/*@ assert x == 7; */
+	}
+	return
+}
+`
+		if output, err := runInstrumentedProgram(t, source); err != nil {
+			t.Fatalf("expected block-local assertion to pass, got %v\n%s", err, output)
+		}
+		// Check that the assertion was actually emitted.
+		output, err := runInstrumentedProgram(t, strings.Replace(source, "x := 7", "x := 8", 1))
+		if err == nil || !strings.Contains(output, "input.go:6: assertion") {
+			t.Fatalf("expected assertion failure at input.go:6, got %v\n%s", err, output)
+		}
+	})
+
+	t.Run("before and inside block", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+func main() {
+	x := 1
+	/*@ assert x == 1; */
+	{
+		x = 2
+		/*@ assert x == 2; */
+		/*@ assert x == 3; */
+	}
+}
+`)
+		if err == nil || !strings.Contains(output, "input.go:8: assertion") {
+			t.Fatalf("expected only the last assertion to fail, got %v\n%s", err, output)
+		}
+	})
+
+	t.Run("clause boundaries", func(t *testing.T) {
+		output, err := runInstrumentedProgram(t, `package main
+func main() {
+	switch 1 {
+	case 0:
+		/*@ assert \false; */
+	case 1:
+		x := 7
+		_ = x
+		/*@ assert x == 7; */
+	}
+	select {
+	default:
+		/*@ assert \false; */
+	}
+}
+`)
+		if err == nil || !strings.Contains(output, "input.go:13: assertion") {
+			t.Fatalf("expected only the selected default to fail, got %v\n%s", err, output)
+		}
+	})
+}
+
 func TestDynamicChecksSwitchCaseAssertion(t *testing.T) {
 	// Reproduce issue #75 and run the switch with both a matching and a nonmatching value.
 	output, err := runInstrumentedProgram(t, `package main
@@ -144,4 +217,132 @@ func runInstrumentedProgram(t *testing.T, source string) (string, error) {
 	cmd.Env = append(cmd.Environ(), "CHECK_MODE=panic")
 	output, err := cmd.CombinedOutput()
 	return string(output), err
+}
+
+func TestTrailingAssertLetUsesLocalTypes(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+func main() {
+	x := 1
+	/*@ assert (\let n = x; n + 1) > x; */
+	{
+		x := int64(2)
+		_ = x
+		/*@ assert (\let n = x; n + 1) > x; */
+	}
+	switch x {
+	case 1:
+		x := int32(3)
+		_ = x
+		/*@ assert (\let n = x; n + 1) > x; */
+	}
+	select {
+	default:
+		x := uint64(4)
+		_ = x
+		/*@ assert (\let n = x; n + 1) > x; */
+	}
+}
+`)
+	if err != nil {
+		t.Fatalf("trailing assertions with local types failed: %v\n%s", err, output)
+	}
+}
+
+func TestTrailingAssertAfterTermination(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{"return", `package main
+func f() int {
+	return 1
+	/*@ assert \false; */
+}
+func main() { println(f()) }
+`},
+		{"unreachable snapshot", `package main
+func f(x int) int {
+	/*@ assert x > 0; */
+	return x
+	/*@ assert \at(x, Pre) == 0; */
+}
+func main() { println(f(1)) }
+`},
+		{"fallthrough", `package main
+func main() {
+	switch 1 {
+	case 1:
+		/*@ assert \true; */
+		fallthrough
+		/*@ assert \false; */
+	case 2:
+		println(1)
+	}
+}
+`},
+		{"terminating branches", `package main
+func f(x int) int {
+	switch x {
+	case 1:
+		if x > 0 { return 1 } else { return 0 }
+		/*@ assert \false; */
+	default:
+		return 0
+	}
+	/*@ assert \false; */
+}
+func main() { println(f(1)) }
+`},
+		{"function literal", `package main
+func main() {
+	f := func() int {
+		return 1
+		/*@ assert \false; */
+	}
+	println(f())
+}
+`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := runInstrumentedProgram(t, tt.source)
+			if err != nil || strings.TrimSpace(output) != "1" {
+				t.Fatalf("expected the program to print 1: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
+func TestReachableAssertInResultFunction(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+func f(x int) int {
+	if x > 0 {
+		/*@ assert \false; */
+	}
+	return 1
+	/*@ assert \false; */
+}
+func main() { f(1) }
+`)
+	if err == nil || !strings.Contains(output, "input.go:4: assertion") {
+		t.Fatalf("expected the reachable assertion to fail: %v\n%s", err, output)
+	}
+}
+
+func TestAssertBeforeFallthrough(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+func main() {
+	switch 1 {
+	case 1:
+		/*@ assert \false; */
+		fallthrough
+		/*@ assert \false; */
+	case 2:
+		println(2)
+	}
+}
+`)
+	if err == nil || !strings.Contains(output, "input.go:5: assertion") {
+		t.Fatalf("expected the check before fallthrough to fail: %v\n%s", err, output)
+	}
 }

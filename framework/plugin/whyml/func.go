@@ -206,10 +206,20 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
 	var binders []string
+	var mapParams []*types.Var
 	for i, id := range params {
 		pv := sig.Params().At(i)
 		v := t.declare(id, pv)
 		binder := v.name + ": " + t.whyType(pv.Type(), id)
+		if m := mapType(pv.Type()); m != nil {
+			for _, prev := range mapParams {
+				if types.Identical(prev.Type().Underlying(), m) && t.possibleMapWrite(f.decl.Body, m) != nil {
+					t.warn(id, "Why3 assumes map parameters %s and %s refer to distinct maps", prev.Name(), id.Name)
+					break
+				}
+			}
+			mapParams = append(mapParams, pv)
+		}
 		binders = append(binders, binder)
 		fmt.Fprintf(&header, " (%s)", binder)
 		entryScope.names[id.Name] = &varInfo{name: v.name, typ: v.typ}

@@ -46,6 +46,9 @@ func (t *translator) stringLit(value string) string {
 }
 
 func lengthFunc(typ types.Type) string {
+	if mapType(typ) != nil {
+		return "GoMap.length"
+	}
 	if isString(typ) {
 		return "Bytes.length"
 	}
@@ -76,8 +79,20 @@ func (t *translator) whyType(typ types.Type, at ast.Node) string {
 		return "(Bytes.seq go_octet)"
 	}
 	if elem, ok := sliceElem(typ); ok {
+		if mapType(elem) != nil {
+			t.unsupported(at, "slices of maps are not supported")
+		}
 		t.usesSlices = true
 		return "(array " + t.whyType(elem, at) + ")"
+	}
+	if m := mapType(typ); m != nil {
+		for _, part := range []types.Type{m.Key(), m.Elem()} {
+			if !isInteger(part) && !isBool(part) && !isString(part) {
+				t.unsupported(at, "map keys and values must be integers, booleans or strings, got %s", typ)
+			}
+		}
+		t.usesMaps = true
+		return "(GoMap.t " + t.whyType(m.Key(), at) + " " + t.whyType(m.Elem(), at) + ")"
 	}
 	if _, ok := typ.Underlying().(*types.Array); ok {
 		t.unsupported(at, "Go arrays are values (copied on assignment) and are not supported; use a slice")
@@ -88,6 +103,9 @@ func (t *translator) whyType(typ types.Type, at ast.Node) string {
 
 // zeroValue is the WhyML expression for the zero value of a Go type.
 func (t *translator) zeroValue(typ types.Type, at ast.Node) string {
+	if mapType(typ) != nil {
+		return t.mapCreate(typ, at, true, pexpr{s: "0"}).s
+	}
 	if isInteger(typ) {
 		return "0"
 	}

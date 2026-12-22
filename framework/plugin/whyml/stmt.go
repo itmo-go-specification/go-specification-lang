@@ -178,8 +178,12 @@ func (t *translator) define(lhs []ast.Expr, rhs []ast.Expr) []string {
 	if len(rhs) == 1 && len(lhs) > 1 {
 		values = t.destructure(rhs[0], len(lhs), &out)
 	} else {
-		for _, r := range rhs {
-			values = append(values, t.expr(r).s)
+		for i, r := range rhs {
+			var typ types.Type
+			if obj := t.info.ObjectOf(lhs[i].(*ast.Ident)); obj != nil {
+				typ = obj.Type()
+			}
+			values = append(values, t.exprAs(r, typ).s)
 		}
 		if len(values) > 1 {
 			for i, v := range values {
@@ -203,7 +207,7 @@ func (t *translator) define(lhs []ast.Expr, rhs []ast.Expr) []string {
 	return out
 }
 
-// destructure binds the results of a multi-valued call to temporaries.
+// destructure binds the results of a multi-valued call or map lookup.
 func (t *translator) destructure(call ast.Expr, n int, out *[]string) []string {
 	tmps := make([]string, n)
 	for i := range tmps {
@@ -219,28 +223,34 @@ func (t *translator) destructure(call ast.Expr, n int, out *[]string) []string {
 func (t *translator) assign(s *ast.AssignStmt) []string {
 	t.checkOrder(append(append([]ast.Expr{}, s.Lhs...), s.Rhs...)...)
 	if len(s.Lhs) == 1 && len(s.Rhs) == 1 {
-		return []string{t.store(s.Lhs[0], t.expr(s.Rhs[0]), nil)}
+		return []string{t.store(s.Lhs[0], t.exprAs(s.Rhs[0], t.typeOf(s.Lhs[0])), nil)}
 	}
 	if line, ok := t.swap(s); ok {
 		return []string{line}
 	}
 	var out []string
 	// phase 1
-	indexes := make([]*pexpr, len(s.Lhs))
+	indexes := make([]*indexedTarget, len(s.Lhs))
 	for i, l := range s.Lhs {
 		if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok {
+			base := t.expr(ix.X)
+			if mapType(t.typeOf(ix.X)) != nil {
+				name := t.tmp("m")
+				out = append(out, fmt.Sprintf("let %s = %s in", name, base.s))
+				base = pexpr{s: name}
+			}
 			tmp := t.tmp("l")
 			out = append(out, fmt.Sprintf("let %s = %s in", tmp, t.expr(ix.Index).s))
-			indexes[i] = &pexpr{s: tmp}
+			indexes[i] = &indexedTarget{base, pexpr{s: tmp}}
 		}
 	}
 	var values []string
 	if len(s.Rhs) == 1 {
 		values = t.destructure(s.Rhs[0], len(s.Lhs), &out)
 	} else {
-		for _, r := range s.Rhs {
+		for i, r := range s.Rhs {
 			tmp := t.tmp("r")
-			out = append(out, fmt.Sprintf("let %s = %s in", tmp, t.expr(r).s))
+			out = append(out, fmt.Sprintf("let %s = %s in", tmp, t.exprAs(r, t.typeOf(s.Lhs[i])).s))
 			values = append(values, tmp)
 		}
 	}
@@ -251,9 +261,12 @@ func (t *translator) assign(s *ast.AssignStmt) []string {
 	return beginEnd(out)
 }
 
-// store assigns a value to a variable or a slice element. index, if not nil,
-// is the already evaluated index of a slice element.
-func (t *translator) store(lhs ast.Expr, value pexpr, index *pexpr) string {
+type indexedTarget struct {
+	base, index pexpr
+}
+
+// A parallel assignment already evaluated the target in its first phase.
+func (t *translator) store(lhs ast.Expr, value pexpr, target *indexedTarget) string {
 	switch l := ast.Unparen(lhs).(type) {
 	case *ast.Ident:
 		if l.Name == "_" {
@@ -261,14 +274,16 @@ func (t *translator) store(lhs ast.Expr, value pexpr, index *pexpr) string {
 		}
 		return fmt.Sprintf("%s <- %s;", t.varOf(l).name, value.s)
 	case *ast.IndexExpr:
+		if target == nil {
+			target = &indexedTarget{t.expr(l.X), t.expr(l.Index)}
+		}
+		if mapType(t.typeOf(l.X)) != nil {
+			return t.apply("GoMap.put", t.loc(l), target.base, target.index, value).s + ";"
+		}
 		if _, ok := sliceElem(t.typeOf(l.X)); !ok {
 			t.unsupported(l, "assignment to elements of %s is not supported", t.typeOf(l.X))
 		}
-		idx := t.expr(l.Index)
-		if index != nil {
-			idx = *index
-		}
-		return t.sliceSet(l, t.expr(l.X), idx, value) + ";"
+		return t.sliceSet(l, target.base, target.index, value) + ";"
 	default:
 		t.unsupported(lhs, "assignment to %s is not supported", types.ExprString(lhs))
 	}
@@ -344,23 +359,31 @@ func (t *translator) opAssign(s *ast.AssignStmt) []string {
 	return t.update(s.Lhs[0], func(old pexpr) pexpr { return t.arithOp(op, old, y, s) })
 }
 
-// update stores f(old value) into a variable or slice element.
+// update stores f(old value) into a variable or indexed element.
 func (t *translator) update(lhs ast.Expr, f func(pexpr) pexpr) []string {
 	switch l := ast.Unparen(lhs).(type) {
 	case *ast.Ident:
 		v := t.varOf(l)
 		return []string{fmt.Sprintf("%s <- %s;", v.name, f(pexpr{s: v.name}).s)}
 	case *ast.IndexExpr:
-		idx := t.expr(l.Index)
 		var out []string
+		base := t.expr(l.X)
+		if !isAtomic(base.s) {
+			tmp := t.tmp("base")
+			out = append(out, fmt.Sprintf("let %s = %s in", tmp, base.s))
+			base = pexpr{s: tmp}
+		}
+		idx := t.expr(l.Index)
 		if !isAtomic(idx.s) {
 			tmp := t.tmp("l")
 			out = append(out, fmt.Sprintf("let %s = %s in", tmp, idx.s))
 			idx = pexpr{s: tmp}
 		}
-		base := t.expr(l.X)
 		old := pexpr{s: "(" + withLoc(t.loc(l), base.s+"["+idx.s+"]") + ")"}
-		out = append(out, t.sliceSet(l, base, idx, f(old))+";")
+		if mapType(t.typeOf(l.X)) != nil {
+			old = t.mapRead(l, base, idx, false)
+		}
+		out = append(out, t.store(l, f(old), &indexedTarget{base, idx}))
 		return beginEnd(out)
 	default:
 		t.unsupported(lhs, "assignment to %s is not supported", types.ExprString(lhs))
@@ -412,13 +435,13 @@ func (t *translator) returnStmt(s *ast.ReturnStmt) []string {
 		return []string{"(return " + tupleOf(names) + ");"}
 	case len(s.Results) == 1:
 		t.checkOrder(s.Results[0])
-		return []string{"(return " + t.expr(s.Results[0]).s + ");"}
+		return []string{"(return " + t.exprAs(s.Results[0], fs.resTypes[0]).s + ");"}
 	}
 	t.checkOrder(s.Results...)
 	var out []string
 	var vals []string
-	for _, r := range s.Results {
-		v := t.expr(r)
+	for i, r := range s.Results {
+		v := t.exprAs(r, fs.resTypes[i])
 		if !isAtomic(v.s) {
 			tmp := t.tmp("r")
 			out = append(out, fmt.Sprintf("let %s = %s in", tmp, v.s))
@@ -605,10 +628,7 @@ func (t *translator) forStmt(s *ast.ForStmt, label string) []string {
 	return out
 }
 
-// rangeStmt translates `for i, v := range x` over a slice or an integer
-// (Go 1.22). The range expression is evaluated once; i counts from 0 to
-// len(x). The translation adds the invariant 0 <= i <= len(x) and the
-// variant len(x) - i.
+// rangeStmt evaluates the iterable once and uses a bounded counting loop.
 func (t *translator) rangeStmt(s *ast.RangeStmt, label string) []string {
 	if s.Tok == token.ASSIGN {
 		t.unsupported(s, "range loops assigning existing variables are not supported; use :=")
@@ -628,22 +648,36 @@ func (t *translator) rangeStmt(s *ast.RangeStmt, label string) []string {
 		}
 		out = append(out, fmt.Sprintf("let %s = length %s in", n, x.s))
 		elemRead := func(i string) string { return fmt.Sprintf("%s[%s]", x.s, i) }
-		return t.rangeLoop(s, label, out, n, elemRead)
+		return t.rangeLoop(s, label, out, n, nil, elemRead)
+	}
+	if m := mapType(xt); m != nil {
+		if write := t.possibleMapWrite(s.Body, m); write != nil {
+			t.unsupported(write, "possible mutation of the map during range is not supported")
+		}
+		base, keys := t.tmp("rng"), t.tmp("keys")
+		out = append(out, "let "+base+" = "+t.expr(s.X).s+" in",
+			"let "+keys+" = GoMap.keys "+base+" in",
+			"let "+n+" = GoMap.Keys.length "+keys+" in")
+		keyRead := func(i string) string { return "(GoMap.Keys.get " + keys + " " + i + ")" }
+		elemRead := func(key string) string {
+			return "(GoMap.get " + base + " " + key + " " + t.zeroValue(m.Elem(), s) + ")"
+		}
+		return t.rangeLoop(s, label, out, n, keyRead, elemRead)
 	}
 	if isInteger(xt) {
 		out = append(out, fmt.Sprintf("let %s = %s in", n, t.expr(s.X).s))
-		return t.rangeLoop(s, label, out, n, nil)
+		return t.rangeLoop(s, label, out, n, nil, nil)
 	}
 	t.unsupported(s, "range over %s is not supported", xt)
 	return nil
 }
 
 // rangeLoop emits the counting loop of a range statement. n is the (already
-// bound) number of iterations, and elemRead, for slices, reads the element at
-// an index.
-func (t *translator) rangeLoop(s *ast.RangeStmt, label string, out []string, n string, elemRead func(string) string) []string {
+// bound) number of iterations. For maps the counter selects a key in an
+// arbitrary permutation. For slices and integers the counter is the key.
+func (t *translator) rangeLoop(s *ast.RangeStmt, label string, out []string, n string, keyRead, elemRead func(string) string) []string {
 	var counter string
-	if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
+	if id, ok := s.Key.(*ast.Ident); keyRead == nil && ok && id.Name != "_" {
 		obj := t.info.Defs[id]
 		if t.fn.assigned[obj] {
 			t.unsupported(id, "assigning the range variable %s in the loop body is not supported", id.Name)
@@ -663,11 +697,19 @@ func (t *translator) rangeLoop(s *ast.RangeStmt, label string, out []string, n s
 	t.pushTarget(tg)
 	t.pushScope()
 	var body []string
+	key := counter
+	if keyRead != nil {
+		key = keyRead(counter)
+		if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
+			body = append(body, t.bindNew(id, t.info.Defs[id], key))
+			key = t.varOf(id).name
+		}
+	}
 	if id, ok := s.Value.(*ast.Ident); ok && id.Name != "_" {
 		if elemRead == nil {
 			t.unsupported(id, "range over an integer has no value variable")
 		}
-		body = append(body, t.bindNew(id, t.info.Defs[id], elemRead(counter)))
+		body = append(body, t.bindNew(id, t.info.Defs[id], elemRead(key)))
 	}
 	body = append(body, t.blockBody(s.Body)...)
 	t.popScope()

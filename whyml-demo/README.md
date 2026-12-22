@@ -11,6 +11,8 @@ whyml-demo/
   success/control_flow.go         if/switch/for/range, break/continue/labels, \old, multiple results
   success/statement_contracts.go  proved breaks, continues and returns clauses
   success/strings.go              equality, length, concatenation, byte indexing and substrings
+  success/maps.go                 lookup, updates, deletion, iteration and frequency tables
+  failure/maps.go                 stored zero and a write to a nil map
   failure/failures.go             bugs and wrong contracts that Why3 must reject
   failure/statement_contracts.go  one incorrect clause for each kind of exit
 ```
@@ -121,6 +123,33 @@ Go code also supports `s += t`.
     ensures len(\result) == n; */
 func Prefix(s string, n int) string { return s[:n] }
 ```
+
+### Maps
+
+Map keys and values may be integers, booleans or strings, including named
+types. The translator uses a mutable record backed by Why3's `fmap.Fmap`.
+The domain tracks which keys exist. For example, after `m[k] = 0`,
+`has(m, k)` holds even though reading a missing key also returns zero.
+Use `has(m, k)`, `m[k]`, `len(m)` and `\old` in annotations.
+
+```go
+/*@ requires m != \null;
+    ensures has(m, k) && m[k] == \old(m[k]) + 1; */
+func AddOne(m map[string]int, k string) { m[k]++ }
+```
+
+Go code supports `make` with an optional size hint, literals, lookup
+including `v, ok := m[k]`, assignment, arithmetic updates, `len`, `delete`
+and `clear`. A nil map reads as empty. Writes require proof that the map
+is non-nil. Both `nil` and `\null` work in map comparisons in annotations.
+
+A read-only `range` visits a permutation of the keys. The translator
+conservatively rejects writes and calls that may mutate a map of the same
+underlying type in the loop. Why3 treats distinct map parameters as separate
+mutable regions. Local aliases share updates, and Why3 can reject uses of
+an alias after the original variable is reassigned.
+
+See the [verified examples](success/maps.go) and [failing examples](failure/maps.go).
 
 ### Named behaviors
 
@@ -240,8 +269,8 @@ The translation keeps the Go semantics where the two languages differ:
   overflow can be proved wrongly. Conversions between integer types are the
   identity. Bit operations and shifts are rejected.
 - Lexicographic string comparisons, slicing arrays or slices, `append`,
-  capacity, the `nil` literal (a zero-valued slice variable is an empty array),
-  floats, maps, structs, pointers, methods, closures, `defer`, general-purpose
+  capacity, `nil` for slices (a zero-valued slice variable is an empty array),
+  floats, nested maps, structs, pointers, methods, closures, `defer`, general-purpose
   concurrency, and `fallthrough`.
 - `assigns`/`loop assigns` (Why3 computes the written locations itself).
 

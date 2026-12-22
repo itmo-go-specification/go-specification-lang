@@ -128,8 +128,8 @@ func (t *translator) returnWithChecks(s *ast.ReturnStmt) []string {
 	case len(s.Results) == 1 && len(fs.resTypes) > 1:
 		values = t.destructure(s.Results[0], len(fs.resTypes), &out)
 	default:
-		for _, expr := range s.Results {
-			value := t.expr(expr).s
+		for i, expr := range s.Results {
+			value := t.exprAs(expr, fs.resTypes[i]).s
 			tmp := t.tmp("r")
 			out = append(out, "let "+tmp+" = "+value+" in")
 			values = append(values, tmp)

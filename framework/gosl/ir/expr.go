@@ -19,9 +19,10 @@ const (
 	LitReal
 	LitString
 	LitFloat
+	LitNull
 )
 
-// ExprLiteral - \true, \false, numbers, strings
+// ExprLiteral - \true, \false, \null, numbers, strings
 type ExprLiteral struct {
 	BaseExpr
 	Kind  LiteralKind
@@ -50,6 +51,15 @@ type ExprSelector struct {
 }
 
 func (*ExprSelector) exprNode() {}
+
+// ExprCast represents an explicit conversion (type)term.
+type ExprCast struct {
+	BaseExpr
+	Type TypeExpr
+	Expr Expr
+}
+
+func (*ExprCast) exprNode() {}
 
 // UnaryOp - unary-op ::= + | - | !
 type UnaryOp int
@@ -116,6 +126,15 @@ type ExprIndex struct {
 
 func (*ExprIndex) exprNode() {}
 
+type ExprSlice struct {
+	BaseExpr
+	Base Expr
+	Low  Expr
+	High Expr
+}
+
+func (*ExprSlice) exprNode() {}
+
 // ExprCall - Ex: call (Count(a, n, v)).
 // term ::= ident ( term (, term)* )   (* function application *)
 // pred ::= ident ( term (, term)* )   (* predicate application *)
@@ -138,6 +157,17 @@ type ExprConditional struct {
 }
 
 func (*ExprConditional) exprNode() {}
+
+// ExprLet binds Name to Value only within Body.
+type ExprLet struct {
+	BaseExpr
+	Name        string
+	Value       Expr
+	Body        Expr
+	IsPredicate bool
+}
+
+func (*ExprLet) exprNode() {}
 
 // ExprSet is a finite set literal such as {1, 2, 3} or \empty.
 type ExprSet struct {

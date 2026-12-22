@@ -44,6 +44,29 @@ requires x >= 0 && x < n;
 func Get(a []int, x, n int) int { ... }
 ```
 
+#### Проверки памяти и длины
+
+```go
+/*@
+requires \valid(p) && \valid_read(q);
+requires \initialized(p);
+requires \separated(p, q);
+requires \length(a) > 0;
+ensures \result != \null;
+*/
+func first(p, q *int, a []int) *int { return &a[0] }
+```
+
+Для обычных указателей Go предикаты `\valid(p)`, `\valid_read(p)` и
+`\initialized(p)` проверяют `p != nil`. Go инициализирует переменные,
+в том числе нулевым значением. Указатели, полученные через `unsafe`,
+могут нарушать эти гарантии.
+
+`\separated(p, q, ...)` требует, чтобы все указатели были ненулевыми
+и области памяти, на которые они указывают, попарно не пересекались.
+Поддерживаются отдельные указатели без диапазонов адресов.
+`\null` соответствует `nil`, а `\length(a)` вычисляет `len(a)`.
+
 #### `ensures` — постусловие
 
 Условие, которое должно быть истинным при возврате из функции.
@@ -67,6 +90,8 @@ ensures \result_1 == a % b;
 */
 func DivMod(a, b int) (int, int) { ... }
 ```
+
+Индекс в `\result_N` задаёт позицию результата, начиная с нуля. Для неименованных результатов плагин выбирает свободные имена вида `__result_N`, учитывая идентификаторы в сигнатуре, теле функции и её аннотациях. Например, если глобальная переменная `__result_0` встречается только в `ensures`, первый результат сохраняется в `__result_1`, а в контракте по-прежнему используется `\result_0` или `\result`.
 
 **Несколько возвращаемых значений (именованные)** — используйте `\result_0`, `\result_1`, ... или имена переменных напрямую через `\result_N` (плагин автоматически подставит имена из сигнатуры):
 
@@ -138,7 +163,7 @@ assigns x, y;       // x и y могут изменяться, остальны�
 
 ### Утверждения внутри функции
 
-Пишутся в однострочном комментарии `/*@ assert ...; */` внутри тела функции. Плагин вставит `checks.CheckAt(...)` перед следующим оператором:
+Для утверждений внутри функции используйте комментарий `/*@ assert ...; */`. Плагин вставляет `checks.CheckAt(...)` перед следующим оператором в том же блоке. Если оператора нет, проверка выполняется в конце блока, даже если в нём только комментарий.
 
 ```go
 func clamp(x, min, max int) int {
@@ -152,7 +177,13 @@ func clamp(x, min, max int) int {
 }
 ```
 
-Утверждения работают в любом вложенном блоке: `if`, `for`, `switch`, `select`.
+Утверждение перед `}` сохраняет доступ к локальным переменным блока. В `switch` и `select` проверка остаётся в своей ветви `case` или `default`. Если проверка должна выполниться перед `return` или `fallthrough`, поместите `assert` перед этим оператором. Плагин пропускает недостижимое утверждение в конце блока после такого перехода.
+
+Регрессионные тесты для #87 можно запустить из каталога `framework` командой
+
+```bash
+go test ./plugin/dynamic_checks -run 'Assert' -count=1 -v
+```
 
 > `\old` и `\result` в `assert` **не поддерживаются**.
 
@@ -249,6 +280,17 @@ func max(a, b int) int { ... }
 /*@
 requires \forall integer i; 0 <= i && i < n ==> a[i] >= 0;
 ensures  \exists integer i; 0 <= i && i < n && \result == a[i];
+*/
+```
+
+Для нескольких переменных плагин создаёт вложенные циклы. У каждой
+переменной должны быть явные нижняя и верхняя границы. Границы внутреннего
+цикла могут зависеть от индекса внешнего цикла.
+
+```c
+/*@
+requires \forall i, j integer; 0 <= i < n && i <= j < n ==> a[i] <= a[j];
+ensures  \exists i, j integer; 0 <= i < n && 0 <= j < n && a[i] + a[j] == \result;
 */
 ```
 
@@ -369,12 +411,17 @@ func DivMod(a, b int) (int, int) {
     checks.CheckAt(b != 0, "divmod.go", 2, "precondition")
     var __result_0 int
     var __result_1 int
-    defer checks.CheckAt(__result_0 == a/b, "divmod.go", 3, "postcondition")
-    defer checks.CheckAt(__result_1 == a%b, "divmod.go", 4, "postcondition")
-    defer checks.CheckAt(__result_0*b+__result_1 == a, "divmod.go", 5, "postcondition")
+    defer func() {
+        checks.CheckAt(__result_0 == a/b, "divmod.go", 3, "postcondition")
+    }()
+    defer func() {
+        checks.CheckAt(__result_1 == a%b, "divmod.go", 4, "postcondition")
+    }()
+    defer func() {
+        checks.CheckAt(__result_0*b+__result_1 == a, "divmod.go", 5, "postcondition")
+    }()
     {
-        __result_0 = a / b
-        __result_1 = a % b
+        __result_0, __result_1 = a/b, a%b
         return __result_0, __result_1
     }
 }
@@ -402,7 +449,9 @@ func MinMax(a []int) (min, max int) {
 ```go
 func MinMax(a []int) (min, max int) {
     checks.CheckAt(len(a) > 0, "minmax.go", 2, "precondition")
-    defer checks.CheckAt(min <= max, "minmax.go", 3, "postcondition")
+    defer func() {
+        checks.CheckAt(min <= max, "minmax.go", 3, "postcondition")
+    }()
     min, max = a[0], a[0]
     for _, v := range a[1:] {
         if v < min { min = v }
@@ -416,6 +465,10 @@ func MinMax(a []int) (min, max int) {
 > - `var` объявления не генерируются — Go уже объявил `min` и `max`
 > - `\result_0` → `min`, `\result_1` → `max`
 > - Голый `return` остаётся без изменений
+
+Для именованных результатов `(x, y int)` плагин преобразует `return y, x` в `{ x, y = y, x; return }`.
+Go вычисляет обе правые части до записи в `x` и `y`, поэтому обмен сохраняет исходные значения.
+Если один вызов возвращает оба результата, `return pair()` превращается в `{ x, y = pair(); return }`.
 
 ### Функция с `\old`
 

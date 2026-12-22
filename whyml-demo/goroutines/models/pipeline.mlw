@@ -1,0 +1,156 @@
+module Filter
+  use int.Int
+  use number.Prime
+  use number.Divisibility
+  use channel.History
+  use primes.Primes
+
+  (* Exactly the numbers surviving all earlier filters, in input order. *)
+  predicate stream (q: channel) (lo n: int) =
+    2 <= lo <= n /\ 0 <= q.cursor /\ ordered q /\
+    forall x. mem x q <-> lo <= x < n /\ clear lo x
+
+  let lemma empty (n: int)
+    requires { 2 <= n }
+    ensures { stream (make ()) n n }
+  = ()
+
+  let lemma append (q: channel) (lo n: int)
+    requires { stream q lo n /\ clear lo n }
+    ensures { stream (enqueue q n) lo (n+1) }
+  = assert { forall y. mem y q -> y < n }
+
+  let lemma skip (q: channel) (lo n: int)
+    requires { stream q lo n /\ not (clear lo n) }
+    ensures { stream q lo (n+1) }
+  = ()
+
+  use int.Abs
+
+  (* Appendix C input contract, derived from the stronger exact history. *)
+  let lemma divisor_contract (q: channel) (lo n x d: int)
+    requires { stream q lo n /\ mem x q /\ 2 <= d /\ divides d x }
+    ensures { 2 <= x /\ mem d q }
+  = assert { lo <= x < n /\ clear lo x };
+    assert { abs d <= abs x };
+    if d < lo then begin
+      let p = factor d 2 in
+      assert { divides p x };
+      absurd
+    end;
+    assert { forall p. divides p d -> divides p x };
+    assert { clear lo d }
+
+  let lemma fresh_prime (n lo: int)
+    requires { stream (make ()) lo n /\ clear lo n }
+    ensures { prime n /\ gap lo n }
+  = assert { forall p. lo <= p < n -> prime p -> clear lo p };
+    assert { gap lo n };
+    first_prime lo n
+
+  let lemma pass (lo p x: int)
+    requires { 2 <= lo <= p < x /\ gap lo p /\ prime p }
+    ensures { clear (p+1) x <-> clear lo x /\ not (divides p x) }
+  = if pure { clear lo x } then survive lo p x
+
+  let lemma filter_contract (src dst: channel) (lo p n: int)
+    requires { stream src lo n /\ stream dst (p+1) n }
+    requires { lo <= p < n /\ prime p /\ gap lo p }
+    ensures { forall x. mem x dst <-> mem x src /\ not (divides p x) }
+  = assert { forall x. lo <= x < p -> clear lo x -> prime x };
+    assert { forall x. p < x < n -> (clear (p+1) x <-> clear lo x /\ not (divides p x)) }
+
+  let lemma reject (lo p n: int)
+    requires { 2 <= p < lo <= n /\ prime p /\ divides p n }
+    ensures { not (prime n) /\ not (clear lo n) }
+  = ()
+end
+
+module Pipeline
+  use int.Int
+  use number.Prime
+  use number.Divisibility
+  use primes.Primes
+  use channel.History
+  use progress.Progress
+  use Filter
+
+  type pipe = Tip | Node int channel pipe
+
+  function input (t: pipe) : channel = match t with
+    | Tip -> make ()
+    | Node _ q _ -> q
+    end
+
+  predicate valid (t: pipe) (lo n k stop: int) =
+    stream (input t) lo n /\ 1 <= k <= stop /\
+    match t with
+    | Tip -> k = stop
+    | Node p _ tail ->
+        lo <= p < n /\ prime p /\ gap lo p /\ valid tail (p+1) n (k+1) stop
+    end
+
+  let ghost node (p: int) (a: channel) (tail: pipe) (lo n k stop: int) : pipe
+    requires { stream a lo n /\ 1 <= k /\ lo <= p < n /\ prime p /\ gap lo p }
+    requires { valid tail (p+1) n (k+1) stop }
+    ensures { valid result lo n k stop /\ result = Node p a tail }
+  = Node p a tail
+
+  let rec lemma dropped (t: pipe) (lo n k stop: int)
+    requires { valid t lo n k stop /\ not (clear lo n) }
+    ensures { valid t lo (n+1) k stop }
+    variant { t }
+  =
+    match t with
+    | Tip -> skip (input t) lo n; return ()
+    | Node p _ tail ->
+        skip (input t) lo n;
+        assert { not (clear (p+1) n) };
+        dropped tail (p+1) n (k+1) stop
+    end
+
+  let function listening (r: run) (k: int) : process = start r k (Get k)
+
+  (* One demand-driven traversal. Input k joins k-1 to k, output 0 joins
+     the last stage to main (-1). No child is spawned before the output. *)
+  let rec ghost pump (r: run) (t: pipe) (lo n k: int) (out: channel) (s: process)
+      : (pipe, channel)
+    requires { valid t lo n k (out.cursor+1) /\ clear lo n }
+    requires { s = start r (k-1) (Put k n) }
+    ensures { let u,b = result in valid u lo (n+1) k (b.cursor+1) }
+    ensures { let u,_ = result in input u = enqueue (input t) n }
+    ensures { let _,b = result in if prime n then b = enqueue out n else b = out }
+    variant { t }
+  = let q = input t in
+    let w = link r k (k-1) k in
+    let d = listening r k in
+    let a = transfer w q s d n in
+    assert { handled d w q a };
+    append q lo n;
+    assert { stream a lo (n+1) };
+    match t with
+    | Tip ->
+        fresh_prime n lo;
+        let output = link r 0 k (-1) in
+        let p = start r k (Put 0 (last a)) in
+        let b = transfer output out p (start r (-1) (Get 0)) n in
+        let child = delegate output out b p (k+1) in
+        assert { a.cursor > q.cursor /\ child.writer = b.cursor+1 };
+        empty (n+1);
+        assert { valid Tip (n+1) (n+1) (k+1) (b.cursor+1) };
+        let u = node n a Tip lo (n+1) k (b.cursor+1) in
+        return (u,b)
+    | Node p _ tail ->
+        pass lo p n;
+        if divides p (last a) then begin
+          reject (p+1) p n;
+          dropped tail (p+1) n (k+1) (out.cursor+1);
+          return (node p a tail lo (n+1) k (out.cursor+1), out)
+        end else begin
+          let f = start r k (Put (k+1) (last a)) in
+          assert { ready (link r (k+1) k (k+1)) f (listening r (k+1)) };
+          let next,b = pump r tail (p+1) n (k+1) out f in
+          return (node p a next lo (n+1) k (b.cursor+1), b)
+        end
+    end
+end

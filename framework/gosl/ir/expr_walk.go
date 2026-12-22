@@ -10,6 +10,8 @@ func Walk(expr Expr, visitor Visitor) {
 	switch e := expr.(type) {
 	case *ExprSelector:
 		Walk(e.Expr, visitor)
+	case *ExprCast:
+		Walk(e.Expr, visitor)
 	case *ExprUnary:
 		Walk(e.Expr, visitor)
 	case *ExprBinary:
@@ -18,10 +20,17 @@ func Walk(expr Expr, visitor Visitor) {
 	case *ExprIndex:
 		Walk(e.Base, visitor)
 		Walk(e.Index, visitor)
+	case *ExprSlice:
+		Walk(e.Base, visitor)
+		Walk(e.Low, visitor)
+		Walk(e.High, visitor)
 	case *ExprCall:
 		for _, arg := range e.Args {
 			Walk(arg, visitor)
 		}
+	case *ExprLet:
+		Walk(e.Value, visitor)
+		Walk(e.Body, visitor)
 	case *ExprConditional:
 		Walk(e.Cond, visitor)
 		Walk(e.Then, visitor)

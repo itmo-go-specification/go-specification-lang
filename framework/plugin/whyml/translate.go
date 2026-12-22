@@ -26,7 +26,6 @@ package whyml
 import (
 	"fmt"
 	"go/ast"
-	"go/importer"
 	"go/token"
 	"go/types"
 	"path/filepath"
@@ -45,6 +44,12 @@ type Options struct {
 	SourcePath string
 	// ModuleName is the name of the generated WhyML module.
 	ModuleName string
+	// Entry limits verification to a closed protocol and its spawned workers.
+	Entry string
+	// WorkerFiles lists additional files in the same directory (entry mode).
+	WorkerFiles []string
+	// Diagram requests a Mermaid graph of successfully translated protocols.
+	Diagram bool
 }
 
 // Diagnostic is a translation problem located in the Go source.
@@ -52,17 +57,22 @@ type Diagnostic struct {
 	Pos     token.Position
 	Message string
 	Warning bool
+	Manual  bool // Unannotated protocol outside automatic translation scope.
 }
 
 // Result of a translation.
 type Result struct {
-	Module      string // the WhyML module (contents of the .mlw file)
-	Diagnostics []Diagnostic
+	Module       string // the WhyML module (contents of the .mlw file)
+	Diagnostics  []Diagnostic
+	UsesChannels bool
+	Entries      []string
+	Mermaid      string
 }
 
 type unsupportedError struct {
-	pos token.Pos
-	msg string
+	pos    token.Pos
+	msg    string
+	manual bool
 }
 
 type translator struct {
@@ -70,11 +80,20 @@ type translator struct {
 	fset    *token.FileSet
 	info    *types.Info
 	opts    Options
+	nodes   map[ast.Node]*data.AdditionalInfo
+	entries []string
+	graph   strings.Builder
 
-	usesSlices bool
+	usesSlices   bool
+	usesStrings  bool
+	usesChannels bool
+	concurrent   map[*types.Func]bool
+	workers      map[*types.Func]*funcDecl
+	expanded     map[*types.Func]bool
 
 	diags      []Diagnostic
 	exceptions []string
+	goals      []string
 	funcNames  map[*types.Func]string
 	globalUsed map[string]bool
 
@@ -85,8 +104,19 @@ type translator struct {
 
 // Translate converts the functions of a Go file into a WhyML module.
 func Translate(astData *data.ASTData, opts Options) (*Result, error) {
+	pkg, err := loadSources(filepath.Dir(sourceName(astData)), astData, opts.WorkerFiles)
+	if err != nil {
+		return nil, err
+	}
+	return pkg.translate(astData, opts), nil
+}
+
+func (pkg *sourcePackage) translate(astData *data.ASTData, opts Options) *Result {
 	t := &translator{
 		astData:    astData,
+		info:       pkg.info,
+		workers:    pkg.workers,
+		nodes:      pkg.nodes,
 		fset:       astData.FileSet,
 		opts:       opts,
 		funcNames:  map[*types.Func]string{},
@@ -100,38 +130,8 @@ func Translate(astData *data.ASTData, opts Options) (*Result, error) {
 		t.opts.SourcePath = t.fset.File(astData.File.Pos()).Name()
 	}
 
-	if err := t.typeCheck(); err != nil {
-		return nil, err
-	}
-
 	module := t.module()
-	return &Result{Module: module, Diagnostics: t.diags}, nil
-}
-
-func (t *translator) typeCheck() error {
-	t.info = &types.Info{
-		Types:      map[ast.Expr]types.TypeAndValue{},
-		Defs:       map[*ast.Ident]types.Object{},
-		Uses:       map[*ast.Ident]types.Object{},
-		Implicits:  map[ast.Node]types.Object{},
-		Selections: map[*ast.SelectorExpr]*types.Selection{},
-		Scopes:     map[ast.Node]*types.Scope{},
-	}
-	conf := types.Config{
-		Importer: importer.ForCompiler(t.fset, "source", nil),
-		Sizes:    types.SizesFor("gc", "amd64"),
-	}
-	var firstErr error
-	conf.Error = func(err error) {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	_, _ = conf.Check(t.astData.File.Name.Name, t.fset, []*ast.File{t.astData.File}, t.info)
-	if firstErr != nil {
-		return fmt.Errorf("type checking failed: %w", firstErr)
-	}
-	return nil
+	return &Result{Module: module, Diagnostics: t.diags, UsesChannels: t.usesChannels, Entries: t.entries, Mermaid: t.graph.String()}
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +175,7 @@ var whymlKeywords = map[string]bool{
 	"variant": true, "while": true, "with": true, "writes": true,
 	// identifiers of the generated code and imported theories
 	"length": true, "elts": true, "div": true, "mod": true, "permut_all": true,
+	"go_string_equal": true, "go_byte_at": true,
 	"permut_sub": true, "permut": true, "exchange": true, "power": true,
 }
 
@@ -247,7 +248,11 @@ func (t *translator) loc(n ast.Node) string {
 func (t *translator) locRange(from, to token.Pos) string {
 	s := t.fset.Position(from)
 	e := t.fset.Position(to)
-	return fmt.Sprintf("[#%q %d %d %d %d]", t.opts.SourcePath, s.Line, s.Column-1, e.Line, e.Column-1)
+	path := t.opts.SourcePath
+	if file := t.fset.File(from); file != nil && file != t.fset.File(t.astData.File.Pos()) {
+		path = filepath.Join(filepath.Dir(path), filepath.Base(file.Name()))
+	}
+	return fmt.Sprintf("[#%q %d %d %d %d]", path, s.Line, s.Column-1, e.Line, e.Column-1)
 }
 
 // specLoc renders the location of an annotation from its IR span (file offsets).
@@ -280,6 +285,9 @@ func (t *translator) module() string {
 			continue
 		}
 		if fd.Recv != nil {
+			if t.opts.Entry != "" {
+				continue
+			}
 			t.diags = append(t.diags, Diagnostic{Pos: t.fset.Position(fd.Pos()), Message: "methods are not supported; skipped " + fd.Name.Name})
 			continue
 		}
@@ -290,25 +298,40 @@ func (t *translator) module() string {
 
 	logic := t.logicDecls()
 
-	groups := t.callGroups(funcs)
-	diverging := t.divergingFuncs(funcs, groups)
+	roots := t.protocolEntries(funcs)
+	groups := t.callGroups(roots)
+	diverging := t.divergingFuncs(roots, groups)
 
 	var bodies []string
 	for _, g := range groups {
 		bodies = append(bodies, t.funcGroup(g, diverging))
 	}
 
+	if t.opts.Entry == "" {
+		for _, f := range funcs {
+			obj := f.obj
+			if t.workers[obj] != nil && !t.expanded[obj] {
+				t.diags = append(t.diags, Diagnostic{Pos: t.fset.Position(f.decl.Pos()), Manual: t.astData.TryGetNodeInfo(f.decl) == nil, Message: "worker " + obj.Name() + " has no verified entry"})
+			}
+		}
+	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "(* Generated by the GPMA whyml plugin from %s. *)\n", t.opts.SourcePath)
 	fmt.Fprintf(&sb, "module %s\n", t.opts.ModuleName)
 	// mach.int.Int: int.Int, int.ComputerDivision, and program division and
 	// modulo that require a non-zero divisor.
 	sb.WriteString("  use mach.int.Int\n")
+	if t.usesChannels {
+		sb.WriteString("  use channel.History as H\n  use progress.Progress as P\n")
+	}
 	if t.usesSlices {
 		sb.WriteString("  use array.Array\n")
 		sb.WriteString("  use array.ArraySwap\n")
 		sb.WriteString("  use array.ArrayExchange\n")
 		sb.WriteString("  use array.ArrayPermut\n")
+	}
+	if t.usesStrings {
+		sb.WriteString(stringPrelude)
 	}
 	sb.WriteString("\n")
 	for _, e := range t.exceptions {
@@ -319,6 +342,12 @@ func (t *translator) module() string {
 	}
 	for _, l := range logic {
 		sb.WriteString(indentLines(l, "  "))
+		sb.WriteString("\n")
+	}
+	for _, goal := range t.goals {
+		sb.WriteString(indentLines(goal, "  "))
+	}
+	if len(t.goals) > 0 {
 		sb.WriteString("\n")
 	}
 	for _, b := range bodies {

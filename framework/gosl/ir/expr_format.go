@@ -34,6 +34,8 @@ func formatExpr(sb *strings.Builder, e Expr) {
 			fmt.Fprintf(sb, "%g", t.Float)
 		case LitString:
 			fmt.Fprintf(sb, "%q", t.Str)
+		case LitNull:
+			sb.WriteString("\\null")
 		}
 	case *ExprVar:
 		sb.WriteString(t.Name)
@@ -41,6 +43,10 @@ func formatExpr(sb *strings.Builder, e Expr) {
 		formatExpr(sb, t.Expr)
 		sb.WriteString(".")
 		sb.WriteString(t.Field)
+	case *ExprCast:
+		sb.WriteString("((" + t.Type.String() + ")")
+		formatExpr(sb, t.Expr)
+		sb.WriteString(")")
 	case *ExprUnary:
 		sb.WriteString("(")
 		sb.WriteString(t.Op.String())
@@ -57,6 +63,17 @@ func formatExpr(sb *strings.Builder, e Expr) {
 		sb.WriteString("[")
 		formatExpr(sb, t.Index)
 		sb.WriteString("]")
+	case *ExprSlice:
+		formatExpr(sb, t.Base)
+		sb.WriteString("[")
+		if t.Low != nil {
+			formatExpr(sb, t.Low)
+		}
+		sb.WriteString(":")
+		if t.High != nil {
+			formatExpr(sb, t.High)
+		}
+		sb.WriteString("]")
 	case *ExprCall:
 		sb.WriteString(t.Name)
 		sb.WriteString("(")
@@ -66,6 +83,12 @@ func formatExpr(sb *strings.Builder, e Expr) {
 			}
 			formatExpr(sb, a)
 		}
+		sb.WriteString(")")
+	case *ExprLet:
+		sb.WriteString(`(\let ` + t.Name + " = ")
+		formatExpr(sb, t.Value)
+		sb.WriteString("; ")
+		formatExpr(sb, t.Body)
 		sb.WriteString(")")
 	case *ExprConditional:
 		sb.WriteString("(")

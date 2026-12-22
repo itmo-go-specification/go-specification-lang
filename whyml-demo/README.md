@@ -7,27 +7,33 @@ front end (`framework/gosl`) and translated from its IR.
 ```
 whyml-demo/
   sort/insertion_sort.go     insertion sort: result sorted + permutation of input
+  behaviors/behaviors.go     named behaviors: a partition, a gap and an overlap
   success/control_flow.go    if/switch/for/range, break/continue/labels, \old, multiple results
+  success/strings.go         equality, length, concatenation, byte indexing and substrings
   failure/failures.go        bugs and wrong contracts that Why3 must reject
 ```
 
-Each `.go` file has its generated WhyML next to it (`insertion_sort.mlw`,
-`control_flow.mlw`, `failures.mlw`). They are plain Why3 modules and can be
+Each `.go` file has its generated WhyML next to it. For example, compare
+[strings.go](success/strings.go) with [strings.mlw](success/strings.mlw).
+The `.mlw` files are plain Why3 modules and can be
 proved without the plugin (or opened in `why3 ide`):
 
 ```sh
 ./tools/dev exec bash -lc 'cd whyml-demo/sort && why3 prove -P cvc5 -t 30 -a split_vc insertion_sort.mlw'
+./tools/dev exec bash -lc 'cd whyml-demo/success && why3 prove -P z3 -a split_vc strings.mlw'
 ```
 
 `TestDemoModulesUpToDate` fails when they no longer match the translator;
 regenerate them with the plugin (the default output is next to the source):
 
 ```sh
-./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow failure/failures; do
+./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings behaviors/behaviors failure/failures; do
     ./build/framework file --plugin whyml ../whyml-demo/$f.go; done'
 ```
 
 ## Running
+
+For native Linux setup, see [WhyML and Why3 installation](../whyml/README.md).
 
 The development container has Why3 1.8 with Z3 and CVC5:
 
@@ -50,10 +56,43 @@ Options (`--plugin-config whyml:key:value;key:value`):
 | key       | default       | meaning                                          |
 |-----------|---------------|--------------------------------------------------|
 | `output`  | next to input | path of the generated `.mlw` file                |
-| `prove`   | `false`       | run `why3 prove` after translating               |
+| `prove`   | `false` for file, `true` for package | run `why3 prove` after translating               |
 | `provers` | `z3,cvc5`     | provers; a goal is proved if one of them proves it |
 | `timeout` | `10`          | per-goal time limit in seconds                   |
 | `why3`    | `why3`        | Why3 executable                                  |
+
+## Finite goroutine protocols
+
+The same plugin can translate closed, statically scheduled protocols with
+unbuffered `int` channels. After [initial setup](../whyml/README.md), run from the repository root
+
+```sh
+framework/build/framework package -p whyml whyml-demo/goroutines/examples /tmp/protocols
+framework/build/framework file -p whyml \
+  --plugin-config 'whyml:output:/tmp/finite.mlw;prove:true;provers:z3' \
+  whyml-demo/goroutines/examples/finite.go
+```
+
+| Key | Meaning |
+|-----|---------|
+| `entry` | Select one closed concurrent entry and its spawned workers. Omit for whole-file translation. |
+| `workers` | Optional explicit list of sibling Go files without specifications. By default the plugin discovers active files of the same package. |
+| `core` | Override the discovered library directory. Alternatively set `GPMA_WHYML_CORE`. |
+| `diagram` | Add `-c whyml:diagram:true` to emit a Mermaid topology diagram per module (default false). |
+| `strict` | Treat skipped entries as errors (default false). |
+
+The package command produces five `.mlw` files by default and reports
+three skipped entries requiring manual models. Omit the output directory to
+use `whyml-out/` inside the package. A deadlock, failed proof or empty
+selection causes a nonzero exit. The file command writes a combined module.
+Use `entry`, `workers` and `output` only with the file command.
+
+Try `Simple`, `EchoPair`, `ConsumePair`, `Summer` and `Adder`. The plugin also
+accepts new functions in the supported subset. It checks endpoint ownership,
+worker startup and matching operation order. The larger stream and recursive
+sieve models in `goroutines/models` are handwritten. Run `make -C whyml check`
+to check the libraries, manual models and generated examples separately.
+See [protocol semantics and limits](../whyml/goroutines/docs/verification.md).
 
 ## Annotations
 
@@ -68,6 +107,58 @@ predicates over slices:
 | `permutation(a, b)`          | `permut_all a b`                            |
 | `permutation_range(a,b,l,u)` | `permut_sub a b l u`                        |
 | `exchange(a, b, i, j)`       | `exchange a b i j`                          |
+
+Go code and annotations support string equality (`==`, `!=`), concatenation
+(`s + t`), indexing (`s[i]`) and substrings (`s[i:j]`, `s[:j]`, `s[i:]`, `s[:]`).
+Use `len(s)` to compare lengths with `==`, `!=`, `<`, `<=`, `>` or `>=`.
+Go code also supports `s += t`.
+
+```go
+/*@ requires 0 <= n && n <= len(s);
+    ensures len(\result) == n; */
+func Prefix(s string, n int) string { return s[:n] }
+```
+
+### Named behaviors
+
+A behavior applies when all its `assumes` predicates hold at function entry.
+Without `assumes` it always applies. Each active behavior contributes its
+own `requires` and `ensures` clauses.
+
+```go
+/*@
+behavior negative:
+    assumes x < 0;
+    ensures \result == 0;
+behavior nonnegative:
+    assumes x >= 0;
+    ensures \result == x;
+complete behaviors;
+disjoint behaviors negative, nonnegative;
+*/
+func clamp(x int) int {
+    if x < 0 { return 0 }
+    return x
+}
+```
+
+`complete behaviors` asks Why3 to prove that at least one selected behavior
+applies. `disjoint behaviors` asks it to prove that no two selected behaviors
+apply together. Both clauses accept a comma-separated list of names and
+default to all named behaviors. Only the function's global `requires` restrict
+the inputs for these proofs.
+
+Compare the [Go contracts](behaviors/behaviors.go) with the [generated WhyML](behaviors/behaviors.mlw).
+Two goals intentionally fail at `x == 0`:
+
+| Function | `complete behaviors` | `disjoint behaviors` |
+|----------|----------------------|----------------------|
+| `Clamp` | Proved | All three pairs proved |
+| `Gap` | Not proved: neither guard holds | Proved |
+| `Overlap` | Proved | Not proved: both guards hold |
+
+In `Overlap`, the local `requires x < 0` restricts callers, but it is not a
+hypothesis of `overlap_disjoint_2`.
 
 ## Go vs WhyML semantics
 
@@ -93,7 +184,7 @@ The translation keeps the Go semantics where the two languages differ:
   caller.
 - **Named results** start with their zero value; a bare `return` returns them.
 - **Run-time panics** are proof obligations: division by zero
-  (`mach.int.Int`), index out of range (`array.Array`), and explicit `panic`
+  (`mach.int.Int`), out-of-bounds indexing or slicing, and explicit `panic`
   (must be unreachable).
 - **Division:** `/` truncates towards zero and `%` has the sign of the dividend
   (`int.ComputerDivision`), unlike Euclidean division.
@@ -102,6 +193,9 @@ The translation keeps the Go semantics where the two languages differ:
   callers of such functions get `diverges`. Range loops get the variant
   `len(x) - i` automatically.
 - Slices are mutable references, like Why3 arrays.
+- **Strings** are immutable sequences of bytes (`seq.Seq`). `len(s)` counts
+  bytes, not Unicode code points. `s[i]` reads one byte (`0 <= i < len(s)`);
+  `s[i:j]` excludes the upper bound and may be empty (`0 <= i <= j <= len(s)`).
 
 ## Not modelled yet
 
@@ -109,11 +203,12 @@ The translation keeps the Go semantics where the two languages differ:
   WhyML `int`; Go integers wrap around (two's complement), so programs that
   overflow can be proved wrongly. Conversions between integer types are the
   identity. Bit operations and shifts are rejected.
-- Slicing `a[i:j]`, `append`, capacity, the `nil` literal (a zero-valued
-  slice variable is an empty array), strings, floats, maps,
-  structs, pointers, methods, closures, `defer`, goroutines, and
-  `fallthrough`.
+- Lexicographic string comparisons, slicing arrays or slices, `append`,
+  capacity, the `nil` literal (a zero-valued slice variable is an empty array),
+  floats, maps, structs, pointers, methods, closures, `defer`, general-purpose
+  concurrency, and `fallthrough`.
 - `assigns`/`loop assigns` (Why3 computes the written locations itself).
 
-Unsupported constructs are reported as errors at their position and the
-function is left out of the module.
+Unsupported constructs are reported at their source position. Critical
+translation errors prevent writing or proving a partial module. The CLI
+returns a nonzero exit status for critical errors or unproved goals.

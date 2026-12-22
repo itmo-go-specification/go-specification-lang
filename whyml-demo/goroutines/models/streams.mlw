@@ -1,0 +1,72 @@
+module Streams
+  use int.Int
+  use map.Map
+  use channel.History
+  use channel.Weak
+  use progress.Progress
+
+  let ghost simple (r: run) (x: int) : int
+    ensures { result = x }
+  = let q = make () in
+    let s = start r 1 (Put 0 x) in
+    let d = start r 0 (Get 0) in
+    let w = link r 0 1 0 in
+    let post = transfer w q s d x in
+    assert { handled s w q post /\ handled d w q post };
+    recv q post
+
+  let function echo_start (r: run) (id input: int) : process =
+    start r id (Get input)
+
+  let ghost echo_accept (w: wire) (before after: channel) (output: int) : process
+    requires { handled (echo_start w.world w.reader w.name) w before after }
+    ensures { result = start w.world w.reader (Put output (last after)) }
+  = start w.world w.reader (Put output (recv before after))
+
+  let ghost echo_resume (w: wire) (before after: channel) (p: process) (input: int) : process
+    requires { handled p w before after /\ p.pid = w.writer }
+    ensures { result = echo_start w.world p.pid input }
+  = echo_start w.world p.pid input
+
+  let ghost echo (r: run) (xs: map int int) (n: int) : channel
+    requires { 0 <= n }
+    ensures { result.cursor = n /\ forall i. 0 <= i < n -> result.data[i] = xs[i] }
+  = let u = link r 1 0 1 in
+    let v = link r 2 1 0 in
+    let ref a = make () in
+    let ref b = make () in
+    let ref e = if n = 0 then start r 1 Done else echo_start r 1 1 in
+    while a.cursor < n do
+      invariant { 0 <= a.cursor <= n /\ echo_post a b }
+      invariant { forall i. 0 <= i < a.cursor -> a.data[i] = xs[i] }
+      invariant { if a.cursor < n then e = echo_start r 1 1 else e.due = Done }
+      variant { n - a.cursor }
+      let x = xs[a.cursor] in
+      let aa = transfer u a (start r 0 (Put 1 x)) e x in
+      let p = echo_accept u a aa 2 in
+      let bb = transfer v b p (start r 0 (Get 2)) x in
+      assert { echo_post aa bb };
+      e <- (if aa.cursor < n then echo_resume v b bb p 1 else start r 1 Done);
+      a <- aa; b <- bb
+    done;
+    b
+
+  let function producer (r: run) (i n: int) : process =
+    start r 1 (if i < n then Put 1 i else Done)
+
+  let ghost consume (r: run) (n: int) : channel
+    requires { 0 <= n }
+    ensures { result.cursor = n /\ forall i. 0 <= i < n -> result.data[i] = i }
+  = let ref q = make () in
+    let ref p = producer r 0 n in
+    while q.cursor < n do
+      invariant { 0 <= q.cursor <= n /\ p = producer r q.cursor n }
+      invariant { forall i. 0 <= i < q.cursor -> q.data[i] = i }
+      variant { n - q.cursor }
+      let i = q.cursor in
+      q <- transfer (link r 1 1 0) q p (start r 0 (Get 1)) i;
+      p <- producer r (i+1) n
+    done;
+    assert { p.due = Done };
+    q
+end

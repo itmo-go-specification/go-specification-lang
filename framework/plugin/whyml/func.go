@@ -159,7 +159,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			if !u.pos.IsValid() {
 				pos = t.fset.Position(f.decl.Pos())
 			}
-			t.diags = append(t.diags, Diagnostic{Pos: pos, Message: fmt.Sprintf("%s (function %s not translated)", u.msg, f.decl.Name.Name)})
+			t.diags = append(t.diags, Diagnostic{Pos: pos, Manual: u.manual && t.astData.TryGetNodeInfo(f.decl) == nil, Message: fmt.Sprintf("%s (function %s not translated)", u.msg, f.decl.Name.Name)})
 			out = fmt.Sprintf("(* %s: not translated: %s *)\n", f.decl.Name.Name, strings.ReplaceAll(u.msg, "*)", "* )"))
 		}
 	}()
@@ -176,7 +176,14 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	t.pushScope()
 
 	var header strings.Builder
-	fmt.Fprintf(&header, "%s %s", kwPlaceholder, f.name)
+	world := ""
+	if t.concurrent[f.obj] {
+		t.usesChannels = true
+		world = t.fresh("world")
+		fmt.Fprintf(&header, "%s ghost %s (%s: P.run)", kwPlaceholder, f.name, world)
+	} else {
+		fmt.Fprintf(&header, "%s %s", kwPlaceholder, f.name)
+	}
 
 	var prologue []string
 	var params []*ast.Ident
@@ -187,12 +194,22 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		}
 		params = append(params, field.Names...)
 	}
+	res := sig.Results()
+	// Tuple binders in returns must not shadow parameters used in assumptions.
+	resultNames := make([]string, res.Len())
+	for i := range resultNames {
+		resultNames[i] = resultName(res.Len(), i)
+		fs.used[resultNames[i]] = true
+	}
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
+	var binders []string
 	for i, id := range params {
 		pv := sig.Params().At(i)
 		v := t.declare(id, pv)
-		fmt.Fprintf(&header, " (%s: %s)", v.name, t.whyType(pv.Type(), id))
+		binder := v.name + ": " + t.whyType(pv.Type(), id)
+		binders = append(binders, binder)
+		fmt.Fprintf(&header, " (%s)", binder)
 		entryScope.names[id.Name] = &varInfo{name: v.name, typ: v.typ}
 		if v.mutable {
 			// Go parameters are mutable local variables.
@@ -205,7 +222,6 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		header.WriteString(" ()")
 	}
 
-	res := sig.Results()
 	var resTypes []string
 	for i := 0; i < res.Len(); i++ {
 		fs.resTypes = append(fs.resTypes, res.At(i).Type())
@@ -222,7 +238,6 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 
 	// Named results are variables initialised to their zero value.
 	contractScope := entryScope
-	var resultNames []string // spec names of \result_N
 	if res.Len() > 0 && res.At(0).Name() != "" {
 		resultScope := &scope{parent: contractScope, names: map[string]*varInfo{}}
 		i := 0
@@ -236,43 +251,68 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 				prologue = append(prologue, fmt.Sprintf("let ref %s = %s in", v.name, t.zeroValue(obj.Type(), id)))
 				if id.Name != "_" {
 					// In postconditions, a named result denotes the returned value.
-					resultScope.names[id.Name] = &varInfo{name: resultName(res.Len(), i), typ: obj.Type()}
+					resultScope.names[id.Name] = &varInfo{name: resultNames[i], typ: obj.Type()}
 				}
 				i++
 			}
 		}
 		contractScope = resultScope
 	}
-	for i := 0; i < res.Len(); i++ {
-		resultNames = append(resultNames, resultName(res.Len(), i))
-	}
 
-	var contract []string
+	var contract, goals []string
 	if info := t.astData.TryGetNodeInfo(f.decl); info != nil && info.FuncContract != nil {
 		fc := info.FuncContract
 		pre := &specCtx{scope: entryScope}
-		for _, r := range fc.Requires {
-			contract = append(contract, "requires { "+t.clause("requires", r, pre)+" }")
-		}
 		post := &specCtx{scope: contractScope, results: resultNames, resTypes: fs.resTypes, post: true}
-		for _, e := range fc.Ensures {
-			p := t.clause("ensures", e, post)
-			if len(resultNames) > 1 {
-				contract = append(contract, fmt.Sprintf("returns { (%s) -> %s }", strings.Join(resultNames, ", "), p))
-			} else {
-				contract = append(contract, "ensures { "+p+" }")
+		addClauses := func(name, guard string, requires, ensures []specir.NamedPredicate) {
+			for _, r := range requires {
+				p := t.contractClause("requires", name, guard, r, pre)
+				contract = append(contract, "requires { "+p+" }")
 			}
+			for _, e := range ensures {
+				p := t.contractClause("ensures", name, guard, e, post)
+				if len(resultNames) > 1 {
+					contract = append(contract, fmt.Sprintf("returns { (%s) -> %s }", strings.Join(resultNames, ", "), p))
+				} else {
+					contract = append(contract, "ensures { "+p+" }")
+				}
+			}
+		}
+		addClauses("", "", fc.Requires, fc.Ensures)
+		var guards []string
+		for _, b := range fc.Behaviors {
+			// Behaviors may overlap. Resolve each guard in the entry scope,
+			// where neither named results nor \result are available.
+			var assumptions []string
+			for _, a := range b.Assumes {
+				assumptions = append(assumptions, t.pred(a.Expr, pre))
+			}
+			guard := strings.Join(assumptions, " /\\ ")
+			guards = append(guards, guard)
+			addClauses(b.Name, guard, b.Requires, b.Ensures)
+			if b.Assigns.Specified {
+				t.warn(f.decl, "assigns in behavior %s is not translated; Why3 computes the written locations itself", b.Name)
+			}
+		}
+		if len(fc.BehaviorClauses) > 0 {
+			goals = t.behaviorGoals(f.name, fc, pre, binders, guards)
 		}
 		if fc.Assigns.Kind != specir.LocSetNothing || len(fc.Assigns.Vars) > 0 {
 			t.warn(f.decl, "assigns clauses are not translated; Why3 computes the written locations itself")
 		}
 	}
-	if diverges {
+	if diverges && world == "" {
 		contract = append(contract, "diverges")
 	}
 
-	body := t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
+	var body []string
+	if world != "" {
+		body = t.protocolBody(f, world)
+	} else {
+		body = t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
+	}
 	t.popScope()
+	t.goals = append(t.goals, goals...)
 
 	var sb strings.Builder
 	sb.WriteString(header.String() + "\n")
@@ -285,6 +325,9 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	}
 	for _, l := range body {
 		sb.WriteString("  " + l + "\n")
+	}
+	if world != "" {
+		return sb.String()
 	}
 	if res.Len() > 0 {
 		// Go requires a terminating statement, so this point is unreachable.
@@ -305,10 +348,24 @@ func resultName(n, i int) string {
 // clause translates one requires/ensures/invariant/assert predicate, adding
 // its Go source location and label for Why3's reports.
 func (t *translator) clause(kind string, np specir.NamedPredicate, c *specCtx) string {
+	return t.contractClause(kind, "", "", np, c)
+}
+
+func (t *translator) contractClause(kind, behavior, guard string, np specir.NamedPredicate, c *specCtx) string {
 	expl := kind
+	if behavior != "" {
+		expl += " behavior " + behavior
+	}
 	if np.Label != "" {
 		expl += " " + np.Label
 	}
 	p := t.pred(np.Expr, c)
+	if guard != "" {
+		// Activation depends on entry values even when the body mutates a slice.
+		if c.post {
+			guard = "(old (" + guard + "))"
+		}
+		p = "(" + guard + " -> " + p + ")"
+	}
 	return strings.TrimSpace(fmt.Sprintf("%s [@expl:%s] %s", t.specLoc(np.Span), expl, p))
 }

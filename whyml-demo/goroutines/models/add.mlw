@@ -1,0 +1,60 @@
+module Addition
+  use int.Int
+  use channel.History
+  use progress.Progress
+  use streams.Streams
+
+  type order = XY | YX
+  let function first (o: order) : int = match o with XY -> 1 | YX -> 2 end
+  let function second (o: order) : int = match o with XY -> 2 | YX -> 1 end
+
+  let function startup (r: run) (o: order) : process = start r 1 (Get (first o))
+
+  (* The two direct workers differ exactly in their receive order. *)
+  let ghost direct (r: run) (o: order) (x y: int) : int
+    ensures { result = x + y }
+  = let a,b = match o with XY -> x,y | YX -> y,x end in
+    let i = first o in
+    let j = second o in
+    let q = transfer (link r i 0 1) (make ()) (start r 0 (Put i a)) (startup r o) a in
+    let next = start r 1 (Get j) in
+    let t = transfer (link r j 0 1) (make ()) (start r 0 (Put j b)) next b in
+    let sum = last q + last t in
+    let z = transfer (link r 3 1 0) (make ()) (start r 1 (Put 3 sum))
+                     (start r 0 (Get 3)) (x+y) in
+    last z
+
+  (* One round of summer with two echo children, section 5.1. *)
+  let ghost summer (r: run) (x y: int) : int
+    ensures { result = x + y }
+  = let a = transfer (link r 1 0 1) (make ()) (start r 0 (Put 1 x)) (startup r XY) x in
+    let u = link r 4 1 2 in
+    let v = link r 5 2 3 in
+    let w = link r 6 3 1 in
+    let b = transfer u (make ()) (start r 1 (Put 4 (last a))) (echo_start r 2 4) x in
+    let p = echo_accept u (make ()) b 5 in
+    let d = echo_start r 3 5 in
+    assert { ready v p d };
+    let mid = transfer v (make ()) p d x in
+    let f = echo_accept v (make ()) mid 6 in
+    let c = transfer w (make ()) f (start r 1 (Get 6)) x in
+    let other = transfer (link r 2 0 1) (make ()) (start r 0 (Put 2 y))
+                         (start r 1 (Get 2)) y in
+    let z = transfer (link r 3 1 0) (make ()) (start r 1 (Put 3 (last c + last other)))
+                     (start r 0 (Get 3)) (x+y) in
+    last z
+
+  (* x and y have independent readers here, even though adder reads y first. *)
+  let ghost adder (r: run) (x y: int) : int
+    ensures { result = x + y }
+  = let wx = link r 1 0 2 in
+    let a = transfer wx (make ()) (start r 0 (Put 1 x)) (echo_start r 2 1) x in
+    let b = transfer (link r 2 0 1) (make ()) (start r 0 (Put 2 y)) (startup r YX) y in
+    let p = echo_accept wx (make ()) a 4 in
+    let u = transfer (link r 4 2 1) (make ()) p (start r 1 (Get 4)) x in
+    let v = link r 5 1 3 in
+    let sum = last u + last b in
+    let c = transfer v (make ()) (start r 1 (Put 5 sum)) (echo_start r 3 5) (x+y) in
+    let f = echo_accept v (make ()) c 3 in
+    last (transfer (link r 3 3 0) (make ()) f (start r 0 (Get 3)) (x+y))
+end

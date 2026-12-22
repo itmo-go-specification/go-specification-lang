@@ -3,6 +3,7 @@ package bind
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"gpma/framework/data"
 	specir "gpma/framework/gosl/ir"
 	"sort"
@@ -73,23 +74,69 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		}
 	}
 
-	for _, assertSection := range spec.Asserts {
-		nearestNode, _ := sort.Find(len(nodes), func(i int) int {
-			iPosition := astData.FileSet.Position(nodes[i].Pos())
-			return assertSection.Span.End - iPosition.Offset
-		})
+	if err := bindAsserts(astData, spec.Asserts); err != nil {
+		return nil, err
+	}
+	return astData, nil
+}
 
-		if nearestNode == len(nodes) {
-			return nil, fmt.Errorf("not matched node for spec at %s:%d", assertSection.StartPos.File, assertSection.StartPos.Line)
-		}
-
-		stmt := nodes[nearestNode]
-		_, exists := astData.NodeInfo[stmt]
-		if !exists {
-			astData.NodeInfo[stmt] = data.NewAdditionalInfo()
-		}
-		astData.NodeInfo[stmt].Asserts = append(astData.NodeInfo[stmt].Asserts, assertSection)
+// An assertion belongs to the next statement in the same list, or to the
+// list owner when it follows the last statement. Only gaps between statements
+// are eligible, so a nested block cannot lose an assertion to its parent.
+func bindAsserts(astData *data.ASTData, asserts []*specir.AssertSpec) error {
+	if len(asserts) == 0 {
+		return nil
 	}
 
-	return astData, nil
+	type gap struct {
+		start, end token.Pos
+		target     ast.Stmt
+	}
+	var gaps []gap
+	addList := func(owner ast.Stmt, start, end token.Pos, list []ast.Stmt) {
+		for _, stmt := range list {
+			gaps = append(gaps, gap{start, stmt.Pos(), stmt})
+			start = stmt.End()
+		}
+		gaps = append(gaps, gap{start, end, owner})
+	}
+
+	ast.PreorderStack(astData.File, nil, func(node ast.Node, stack []ast.Node) bool {
+		block, ok := node.(*ast.BlockStmt)
+		if !ok {
+			return true
+		}
+		// In switch and select, each clause has its own statement list.
+		switch stack[len(stack)-1].(type) {
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			for i, stmt := range block.List {
+				end := block.Rbrace
+				if i+1 < len(block.List) {
+					end = block.List[i+1].Pos()
+				}
+				switch clause := stmt.(type) {
+				case *ast.CaseClause:
+					addList(clause, clause.Colon, end, clause.Body)
+				case *ast.CommClause:
+					addList(clause, clause.Colon, end, clause.Body)
+				}
+			}
+		default:
+			addList(block, block.Lbrace, block.Rbrace, block.List)
+		}
+		return true
+	})
+
+	sort.Slice(gaps, func(i, j int) bool { return gaps[i].end < gaps[j].end })
+	file := astData.FileSet.File(astData.File.Pos())
+	for _, a := range asserts {
+		end := file.Pos(a.Span.End)
+		i := sort.Search(len(gaps), func(i int) bool { return gaps[i].end >= end })
+		if i == len(gaps) || file.Pos(a.Span.Start) < gaps[i].start {
+			return fmt.Errorf("not matched node for spec at %s:%d", a.StartPos.File, a.StartPos.Line)
+		}
+		info := astData.GetNodeInfo(gaps[i].target)
+		info.Asserts = append(info.Asserts, a)
+	}
+	return nil
 }

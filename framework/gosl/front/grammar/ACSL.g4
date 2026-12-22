@@ -59,6 +59,7 @@ term
     : literal                                           # literal_term
     | poly_id                                           # variable_term
     | term '[' term ']'                                 # array_access_term
+    | term '[' low=term? ':' high=term? ']'             # slice_term
     | '{' term '\\with' '[' term ']' '=' term '}'       # array_func_modifier_term
     | term '.' id                                       # structure_field_access_term
     | '{' term '\\with' '.' id '=' term '}'             # field_func_modifier_term
@@ -114,11 +115,18 @@ poly_id
 rel_op
     : '==' | '!=' | '<=' | '>=' | '>' | '<'
     ;
+
+// A separate rule keeps the entire predicate in the scope of \let.
+let_pred
+    : '\\let' id '=' pred ';' pred
+    ;
+
 // Same convention as `term`: alternatives are ordered from the highest to the
 // lowest precedence (! > && > ^^ > || > ==> > <==> > ==/!= > ?: > binders/naming).
 pred
     : '\\true'                          # logical_true_pred
     | '\\false'                         # logical_false_pred
+    | let_pred                          # local_binding_pred
     | term (rel_op term)+               # comparison_pred
     | poly_id                           # variable_pred
     | ident '(' term (',' term)* ')'    # predicate_application_pred
@@ -132,8 +140,6 @@ pred
     | pred op=('==' | '!=') pred        # predicate_comparison_pred
     | <assoc=right> pred '?' pred ':' pred # ternary_condition_pred
     | term '?' pred ':' pred            # ternary_condition_term_pred
-    | '\\let' id '=' term ';' pred      # local_binding_pred
-    | '\\let' id '=' pred ';' pred      # local_binding_pred
     | '\\forall' binders ';' pred       # universal_quantification_pred
     | '\\exists' binders ';' pred       # existential_quantification_pred
     | id ':' pred                       # syntactic_naming_pred
@@ -380,8 +386,7 @@ assumes_clause
     ;
 
 completeness_clause
-    : 'complete' 'behaviors' (id ',' (',' id)*)? ';'
-    | 'disjoint' 'behaviors' (id ',' (',' id)*)? ';'
+    : ('complete' | 'disjoint') 'behaviors' (id (',' id)*)? ';'
     ;
 
 // loc.tex

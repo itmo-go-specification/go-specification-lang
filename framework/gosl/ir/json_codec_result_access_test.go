@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestSliceJSONRoundTrip(t *testing.T) {
+	want := NamedPredicate{Expr: &ExprSlice{Base: &ExprResult{}, Low: &ExprVar{Name: "start"}}}
+	data, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got NamedPredicate
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if text := Format(got.Expr); text != `\result[start:]` {
+		t.Fatal(text)
+	}
+}
+
 func TestResultAccessJSONRoundTrip(t *testing.T) {
 	want := NamedPredicate{Expr: &ExprIndex{
 		Base: &ExprSelector{

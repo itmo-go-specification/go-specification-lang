@@ -167,7 +167,7 @@ func runWhy3(ctx context.Context, cfg ProveConfig, prover, mlwPath string) ([]wh
 			}
 		case proof.Answer == "Timeout", strings.HasPrefix(proof.Answer, "Unknown"):
 			unresolved = true
-			g.ProverResult.Answer, _, _ = strings.Cut(proof.Answer, "\n")
+			g.ProverResult.Answer = strings.Join(strings.Fields(proof.Answer), " ")
 		default:
 			return nil, fmt.Errorf("why3 (%s) %s: unexpected solver answer %q (%s)", prover, name, proof.Answer, proof.Status)
 		}

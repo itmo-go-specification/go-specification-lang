@@ -41,7 +41,7 @@ type resultInfo struct {
 }
 
 // collectResultInfos keeps result positions independent of generated name suffixes.
-func collectResultInfos(astData *data.ASTData, funcDecl *ast.FuncDecl) []resultInfo {
+func collectResultInfos(funcDecl *ast.FuncDecl, usedNames map[string]bool) []resultInfo {
 	if funcDecl.Type.Results == nil {
 		return nil
 	}
@@ -62,10 +62,9 @@ func collectResultInfos(astData *data.ASTData, funcDecl *ast.FuncDecl) []resultI
 		return infos
 	}
 
-	used := usedResultNames(astData, funcDecl)
 	for i, suffix := 0, 0; i < len(infos); suffix++ {
 		name := resultVarName(suffix)
-		if !used[name] {
+		if !usedNames[name] {
 			infos[i] = resultInfo{name: name, typ: infos[i].typ}
 			i++
 		}
@@ -73,23 +72,22 @@ func collectResultInfos(astData *data.ASTData, funcDecl *ast.FuncDecl) []resultI
 	return infos
 }
 
-// The front end can store a whole expression such as *__result_0 in ExprVar.
-var resultNamePattern = regexp.MustCompile(`\b__result_[0-9]+\b`)
+// The front end can store a whole expression such as *__old_i in ExprVar.
+var identifierPattern = regexp.MustCompile(`[\pL_][\pL\p{Nd}_]*`)
 
-// Specifications can reference names that never appear in the Go AST.
-// Only reserve names from this function and the annotations bound to it.
-func usedResultNames(astData *data.ASTData, funcDecl *ast.FuncDecl) map[string]bool {
-	used := make(map[string]bool)
+// Reserve names for snapshots and results, including references in annotations
+// that later passes have yet to insert into the Go AST.
+func (c *contractConverter) reserveFuncNames(astData *data.ASTData, funcDecl *ast.FuncDecl) {
 	reserve := func(name string) {
-		if strings.HasPrefix(name, "__result_") {
-			used[name] = true
+		if strings.HasPrefix(name, "__result_") || strings.HasPrefix(name, "__old_") {
+			c.usedNames[name] = true
 		}
 	}
 	visit := func(expr specir.Expr) bool {
 		switch e := expr.(type) {
 		case *specir.ExprVar:
-			for _, name := range resultNamePattern.FindAllString(e.Name, -1) {
-				used[name] = true
+			for _, name := range identifierPattern.FindAllString(e.Name, -1) {
+				reserve(name)
 			}
 		case *specir.ExprCall:
 			reserve(e.Name)
@@ -137,7 +135,6 @@ func usedResultNames(astData *data.ASTData, funcDecl *ast.FuncDecl) map[string]b
 			specir.Walk(loop.Variant, visit)
 		}
 	}
-	return used
 }
 
 // resultCount returns the total number of individual return values for a function.

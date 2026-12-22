@@ -55,15 +55,8 @@ func newContractConverter() *contractConverter {
 	}
 }
 
-// SetFuncVarTypes records field types and reserves identifiers that snapshots could shadow.
+// SetFuncVarTypes records the types of receivers, parameters and named results.
 func (c *contractConverter) SetFuncVarTypes(funcDecl *ast.FuncDecl) {
-	ast.Inspect(funcDecl, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
-			c.usedNames[id.Name] = true
-		}
-		return true
-	})
-
 	collect := func(fields *ast.FieldList) {
 		if fields == nil {
 			return
@@ -128,10 +121,6 @@ func (c *contractConverter) CollectOld(expr specir.Expr) {
 func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bool) {
 	specir.Walk(expr, func(e specir.Expr) bool {
 		switch e := e.(type) {
-		case *specir.ExprVar:
-			c.usedNames[e.Name] = true
-		case *specir.ExprCall:
-			c.usedNames[e.Name] = true
 		case *specir.ExprOld:
 			if _, exists := c.oldVars[e.Inner]; exists {
 				return false
@@ -149,7 +138,6 @@ func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bo
 			c.oldVars[e.Inner] = info
 			c.oldOrder = append(c.oldOrder, info)
 		case *specir.ExprLet:
-			c.usedNames[e.Name] = true
 			c.collectOld(e.Value, boundVars)
 			nested := make(map[string]bool, len(boundVars)+1)
 			maps.Copy(nested, boundVars)
@@ -161,7 +149,6 @@ func (c *contractConverter) collectOld(expr specir.Expr, boundVars map[string]bo
 			maps.Copy(nested, boundVars)
 			for _, variable := range e.Vars {
 				nested[variable.Name] = true
-				c.usedNames[variable.Name] = true
 			}
 			c.collectOld(e.Body, nested)
 			return false

@@ -161,6 +161,9 @@ func applyAssertsToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl, pkg *type
 		return false
 	}
 
+	if len(conv.oldOrder) > 0 {
+		conv.reserveFuncNames(astData, funcDecl)
+	}
 	var snapshots []ast.Stmt
 	for _, oldInfo := range conv.GetOldVars() {
 		snapshots = append(snapshots, &ast.AssignStmt{

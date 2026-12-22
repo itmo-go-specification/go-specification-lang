@@ -21,7 +21,7 @@ func TestSplitBoundsPreservesPredicate(t *testing.T) {
 		Right: &specir.ExprBinary{Op: specir.OpAnd, Left: hiTerm, Right: loTerm},
 	}
 
-	lo, hi, _, remaining := splitBounds(body, "i")
+	lo, hi, _, remaining := splitBounds(flattenAnd(body), "i", nil)
 	if lo == nil || hi == nil {
 		t.Fatalf("expected both bounds, got lo=%#v hi=%#v", lo, hi)
 	}

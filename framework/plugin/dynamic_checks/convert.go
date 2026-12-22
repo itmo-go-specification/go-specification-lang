@@ -84,10 +84,7 @@ func (c *contractConverter) TypeOf(expr specir.Expr) ast.Expr {
 	case *specir.ExprCast:
 		return logicGoType(e.Type)
 	case *specir.ExprBinary:
-		if typ := c.TypeOf(e.Left); typ != nil {
-			return typ
-		}
-		return c.TypeOf(e.Right)
+		return binaryOperandType(c, e)
 	default:
 		return nil
 	}
@@ -185,10 +182,31 @@ func oldSnapshotTarget(expr specir.Expr, boundVars map[string]bool) (specir.Expr
 }
 
 func mentionsVars(expr specir.Expr, names map[string]bool) bool {
+	if len(names) == 0 {
+		return false
+	}
 	found := false
 	specir.Walk(expr, func(e specir.Expr) bool {
-		if v, ok := e.(*specir.ExprVar); ok && names[v.Name] {
-			found = true
+		if found {
+			return false
+		}
+		switch e := e.(type) {
+		case *specir.ExprVar:
+			found = names[e.Name]
+		case *specir.ExprLet:
+			if names[e.Name] {
+				visible := maps.Clone(names)
+				delete(visible, e.Name)
+				found = mentionsVars(e.Value, names) || mentionsVars(e.Body, visible)
+				return false
+			}
+		case *specir.ExprQuantifier:
+			visible := maps.Clone(names)
+			for _, variable := range e.Vars {
+				delete(visible, variable.Name)
+			}
+			found = mentionsVars(e.Body, visible)
+			return false
 		}
 		return !found
 	})

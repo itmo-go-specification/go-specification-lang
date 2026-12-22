@@ -35,6 +35,22 @@ func main() { check(7) }
 	}
 }
 
+func TestAtPreFallbackNameAvoidsLoopInvariantGlobal(t *testing.T) {
+	output, err := runInstrumentedProgram(t, `package main
+var __old_1 = 10
+func advance(i, __old_i int) {
+	/*@ loop invariant __old_1 == 10; */
+	for i < 1 { i++ }
+	/*@ assert \at(i, Pre) == 0; */
+	return
+}
+func main() { advance(0, 5) }
+`)
+	if err != nil {
+		t.Fatalf("assertion snapshot shadowed a loop invariant variable: %v\n%s", err, output)
+	}
+}
+
 func TestAtPreWorksInPostcondition(t *testing.T) {
 	output, err := runInstrumentedProgram(t, `package main
 

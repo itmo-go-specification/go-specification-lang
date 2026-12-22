@@ -37,6 +37,7 @@ func applyContractToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl, packageV
 	contract := info.FuncContract
 	conv := newContractConverter()
 	conv.SetFuncVarTypes(funcDecl)
+	conv.reserveFuncNames(astData, funcDecl)
 
 	for _, ens := range contract.Ensures {
 		conv.CollectOld(ens.Expr)
@@ -127,7 +128,7 @@ func applyContractToFunc(astData *data.ASTData, funcDecl *ast.FuncDecl, packageV
 	// We inject result variables only when there are ensures clauses.
 	var resultInfos []resultInfo
 	if hasEnsures && funcDecl.Type.Results != nil {
-		resultInfos = collectResultInfos(astData, funcDecl)
+		resultInfos = collectResultInfos(funcDecl, conv.usedNames)
 	}
 	hasResultVars := len(resultInfos) > 0
 

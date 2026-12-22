@@ -24,10 +24,11 @@ func (d *ASTData) CreateSnapshot() (*ASTSnapshot, error) {
 	nodeInfoCopy := make(map[ast.Node]*AdditionalInfo)
 	for node, info := range d.NodeInfo {
 		infoCopy := &AdditionalInfo{
-			Data:         make(map[string]interface{}),
-			FuncContract: info.FuncContract,
-			LoopSpec:     info.LoopSpec,
-			Asserts:      slices.Clone(info.Asserts),
+			Data:               make(map[string]interface{}),
+			FuncContract:       info.FuncContract,
+			LoopSpec:           info.LoopSpec,
+			StatementContracts: slices.Clone(info.StatementContracts),
+			Asserts:            slices.Clone(info.Asserts),
 		}
 
 		nodeInfoCopy[node] = infoCopy
@@ -51,10 +52,11 @@ func (d *ASTData) RestoreFromSnapshot(snapshot *ASTSnapshot) error {
 	d.NodeInfo = make(map[ast.Node]*AdditionalInfo)
 	for node, info := range snapshot.nodeInfo {
 		d.NodeInfo[node] = &AdditionalInfo{
-			Data:         make(map[string]interface{}),
-			FuncContract: info.FuncContract,
-			LoopSpec:     info.LoopSpec,
-			Asserts:      slices.Clone(info.Asserts),
+			Data:               make(map[string]interface{}),
+			FuncContract:       info.FuncContract,
+			LoopSpec:           info.LoopSpec,
+			StatementContracts: slices.Clone(info.StatementContracts),
+			Asserts:            slices.Clone(info.Asserts),
 		}
 	}
 

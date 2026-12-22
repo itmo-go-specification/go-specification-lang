@@ -9,6 +9,16 @@ import (
 
 func CollectRawBlocks(fset *token.FileSet, file *ast.File, filename string) []RawSpecBlock {
 	var blocks []RawSpecBlock
+	// Outermost blocks are function bodies, including package-level function
+	// literals. Both the bodies and the comments occur in source order.
+	var bodies []*ast.BlockStmt
+	ast.Inspect(file, func(n ast.Node) bool {
+		if body, ok := n.(*ast.BlockStmt); ok {
+			bodies = append(bodies, body)
+			return false
+		}
+		return true
+	})
 
 	for _, cg := range file.Comments {
 		for _, c := range cg.List {
@@ -16,8 +26,12 @@ func CollectRawBlocks(fset *token.FileSet, file *ast.File, filename string) []Ra
 				continue
 			}
 
+			for len(bodies) > 0 && bodies[0].End() <= c.Pos() {
+				bodies = bodies[1:]
+			}
 			blocks = append(blocks, RawSpecBlock{
-				Text: c.Text,
+				InFunction: len(bodies) > 0 && bodies[0].Pos() < c.Pos(),
+				Text:       c.Text,
 				Start: specir.Position{
 					File:   filename,
 					Offset: fset.Position(c.Pos()).Offset,

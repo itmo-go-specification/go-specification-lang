@@ -21,7 +21,9 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		return true
 	})
 
-	sort.Slice(nodes, func(i, j int) bool {
+	// Preserve parent-first AST order for identical spans, e.g. a declaration
+	// statement and the declaration it wraps.
+	sort.SliceStable(nodes, func(i, j int) bool {
 		iPosition := astData.FileSet.Position(nodes[i].Pos())
 		jPosition := astData.FileSet.Position(nodes[j].Pos())
 		if iPosition.Offset == jPosition.Offset {
@@ -77,6 +79,22 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 	if err := bindAsserts(astData, spec.Asserts); err != nil {
 		return nil, err
 	}
+
+	for _, contract := range spec.StatementContracts {
+		nearestNode, _ := sort.Find(len(nodes), func(i int) int {
+			return contract.Span.End - astData.FileSet.Position(nodes[i].Pos()).Offset
+		})
+		if nearestNode == len(nodes) {
+			return nil, fmt.Errorf("not matched node for statement contract at %s:%d", contract.StartPos.File, contract.StartPos.Line)
+		}
+		stmt, ok := nodes[nearestNode].(ast.Stmt)
+		if !ok {
+			return nil, fmt.Errorf("matched node for statement contract at %s:%d is not a statement", contract.StartPos.File, contract.StartPos.Line)
+		}
+		info := astData.GetNodeInfo(stmt)
+		info.StatementContracts = append(info.StatementContracts, contract)
+	}
+
 	return astData, nil
 }
 

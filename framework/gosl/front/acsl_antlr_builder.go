@@ -133,13 +133,8 @@ func tokenTextLenApprox(tok *antlr.CommonToken) int {
 	return len([]rune(txt))
 }
 
-func (b *ACSLBuilder) BuildFromAcslComment(tree acsl.IAcsl_commentContext) error {
-	// if _, ok := any(b).(acsl.ACSLVisitor); !ok {
-	// 	log.Debug("ACSLBuilder DOES NOT implement acsl.ACSLVisitor")
-	// } else {
-	// 	log.Debug("ACSLBuilder implements acsl.ACSLVisitor")
-	// }
-	_ = b.Visit(tree.(antlr.ParseTree))
+func (b *ACSLBuilder) BuildFromAcslComment(tree antlr.ParseTree) error {
+	b.Visit(tree)
 	return nil
 }
 

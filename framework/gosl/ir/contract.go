@@ -86,6 +86,30 @@ type FuncContract struct {
 	Assigns LocationSet
 }
 
+// StatementClauses describe the different ways of leaving an annotated statement.
+type StatementClauses struct {
+	Requires    []NamedPredicate `json:"requires,omitempty"`
+	Ensures     []NamedPredicate `json:"ensures,omitempty"`
+	Breaks      []NamedPredicate `json:"breaks,omitempty"`
+	Continues   []NamedPredicate `json:"continues,omitempty"`
+	Returns     []NamedPredicate `json:"returns,omitempty"`
+	Unsupported []string         `json:"unsupported,omitempty"`
+}
+
+type StatementBehavior struct {
+	Name    string           `json:"name"`
+	Assumes []NamedPredicate `json:"assumes,omitempty"`
+	StatementClauses
+}
+
+type StatementContract struct {
+	Span     Span
+	StartPos Position
+	EndPos   Position
+	StatementClauses
+	Behaviors []StatementBehavior `json:"behaviors,omitempty"`
+}
+
 // ===== GOSL (ACSL) Loop invariant type =====
 // loop invariant / loop assigns / loop variant
 // loop invariant bound: 0 <= i <= n;

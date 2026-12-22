@@ -22,6 +22,7 @@ type specCtx struct {
 	post     bool         // \result and \old are allowed
 	loop     bool         // \old (function entry) is allowed
 	inOld    bool         // inside \old(...)
+	oldLabel string       // entry of an annotated statement
 }
 
 type boundScope struct {
@@ -38,6 +39,23 @@ func (b *boundScope) lookup(name string) *boundScope {
 		}
 	}
 	return nil
+}
+
+// A binder must not capture a generated local (including a return value)
+// or another binder whose source name normalizes to the same WhyML name.
+func (t *translator) boundName(name string, bound *boundScope) string {
+	base := lident(name)
+	candidate := base
+	for i := 1; ; i++ {
+		used := t.globalUsed[candidate] || t.fn != nil && t.fn.used[candidate]
+		for b := bound; !used && b != nil; b = b.parent {
+			used = b.why == candidate
+		}
+		if !used {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s%d", base, i)
+	}
 }
 
 type skind int
@@ -146,20 +164,27 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		return t.specVar(e, c)
 	case *specir.ExprResult:
 		if !c.post {
-			t.specErr(e, `\result is only allowed in ensures clauses`)
+			t.specErr(e, `\result is only allowed in function ensures and statement returns clauses`)
+		}
+		if c.inOld && c.oldLabel != "" {
+			t.specErr(e, `\result has no value at statement entry`)
 		}
 		if e.Index >= len(c.results) {
 			t.specErr(e, `\result_%d does not exist`, e.Index)
 		}
 		return sval{s: c.results[e.Index], kind: sGo, goTyp: c.resTypes[e.Index]}
 	case *specir.ExprOld:
-		if !c.post && !c.loop {
-			t.specErr(e, `\old is only allowed in ensures clauses and loop invariants`)
+		if !c.post && !c.loop && c.oldLabel == "" {
+			t.specErr(e, `\old is only allowed in postconditions and loop invariants`)
 		}
 		inner := *c
 		inner.inOld = true
 		v := t.term(e.Inner, &inner)
-		v.s = "(old " + v.s + ")"
+		if c.oldLabel != "" {
+			v.s = "(" + v.s + " at " + c.oldLabel + ")"
+		} else {
+			v.s = "(old " + v.s + ")"
+		}
 		return v
 	case *specir.ExprIndex:
 		base := t.term(e.Base, c)
@@ -220,7 +245,7 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 	}
 	if v := c.scope.lookup(e.Name); v != nil {
 		name := v.name
-		if c.inOld {
+		if c.inOld && c.oldLabel == "" {
 			switch {
 			case v.entry != "":
 				name = v.entry // value passed by the caller
@@ -409,7 +434,7 @@ func (t *translator) quantifier(e *specir.ExprQuantifier, c *specCtx) string {
 		if ty == "" {
 			t.specErr(e, "quantification over %s is not supported", v.Type)
 		}
-		why := lident(v.Name)
+		why := t.boundName(v.Name, inner.bound)
 		inner.bound = &boundScope{parent: inner.bound, name: v.Name, why: why, typ: v.Type}
 		binders = append(binders, why+": "+ty)
 	}
@@ -484,7 +509,7 @@ func (t *translator) logicDecl(d *specir.LogicDecl) (text string, err error) {
 		if ty == "" {
 			return "", fmt.Errorf("parameter %s of %s: type %s is not supported (only integer and boolean)", p.Name, d.Name, p.Type)
 		}
-		why := lident(p.Name)
+		why := t.boundName(p.Name, c.bound)
 		c.bound = &boundScope{parent: c.bound, name: p.Name, why: why, typ: p.Type}
 		params = append(params, fmt.Sprintf("(%s: %s)", why, ty))
 	}

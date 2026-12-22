@@ -389,6 +389,20 @@ func g(a []int) int { return a[0] + f(a) }
 	}
 }
 
+var demoCases = []struct {
+	file      string
+	unproved  int
+	wantLines []string
+}{
+	{"sort/insertion_sort.go", 0, nil},
+	{"success/control_flow.go", 0, nil},
+	{"success/statement_contracts.go", 0, nil},
+	{"success/strings.go", 0, nil},
+	{"behaviors/behaviors.go", 2, []string{"45:", "67:"}},
+	{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
+	{"failure/statement_contracts.go", 3, []string{"12:", "13:", "14:"}},
+}
+
 // TestWhyMLDemos proves the demo programs when why3 is installed (the
 // development container provides it with Z3 and CVC5).
 func TestWhyMLDemos(t *testing.T) {
@@ -396,18 +410,7 @@ func TestWhyMLDemos(t *testing.T) {
 		t.Skip("why3 not installed")
 	}
 	demo, _ := filepath.Abs("../../../whyml-demo")
-	cases := []struct {
-		file      string
-		unproved  int
-		wantLines []string
-	}{
-		{"sort/insertion_sort.go", 0, nil},
-		{"success/control_flow.go", 0, nil},
-		{"success/strings.go", 0, nil},
-		{"behaviors/behaviors.go", 2, []string{"45:", "67:"}},
-		{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
-	}
-	for _, tc := range cases {
+	for _, tc := range demoCases {
 		t.Run(tc.file, func(t *testing.T) {
 			src := filepath.Join(demo, tc.file)
 			dir := t.TempDir()
@@ -455,9 +458,10 @@ func TestWhyMLDemos(t *testing.T) {
 //	./build/framework file --plugin whyml ../whyml-demo/sort/insertion_sort.go
 func TestDemoModulesUpToDate(t *testing.T) {
 	demo, _ := filepath.Abs("../../../whyml-demo")
-	for _, name := range []string{"sort/insertion_sort", "success/control_flow", "success/strings", "behaviors/behaviors", "failure/failures"} {
+	for _, tc := range demoCases {
+		name := strings.TrimSuffix(tc.file, ".go")
 		t.Run(name, func(t *testing.T) {
-			src := filepath.Join(demo, name+".go")
+			src := filepath.Join(demo, tc.file)
 			want, err := os.ReadFile(filepath.Join(demo, name+".mlw"))
 			if err != nil {
 				t.Fatal(err)

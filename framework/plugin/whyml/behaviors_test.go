@@ -225,9 +225,9 @@ func pair(result0 int) (first, second int) { return result0, 0 }
 
 func TestBehaviorInvalidAssumptions(t *testing.T) {
 	for _, tc := range []struct{ name, assumption, want string }{
-		{"result", `\result > 0`, `\result is only allowed in ensures clauses`},
+		{"result", `\result > 0`, `\result is only allowed in function ensures and statement returns clauses`},
 		{"named result", "out > 0", `unknown identifier "out"`},
-		{"old", `\old(x) > 0`, `\old is only allowed in ensures clauses and loop invariants`},
+		{"old", `\old(x) > 0`, `\old is only allowed in postconditions and loop invariants`},
 		{"integer", "x", "predicate expected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

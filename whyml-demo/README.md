@@ -6,11 +6,13 @@ front end (`framework/gosl`) and translated from its IR.
 
 ```
 whyml-demo/
-  sort/insertion_sort.go     insertion sort: result sorted + permutation of input
-  behaviors/behaviors.go     named behaviors: a partition, a gap and an overlap
-  success/control_flow.go    if/switch/for/range, break/continue/labels, \old, multiple results
-  success/strings.go         equality, length, concatenation, byte indexing and substrings
-  failure/failures.go        bugs and wrong contracts that Why3 must reject
+  sort/insertion_sort.go          insertion sort: result sorted + permutation of input
+  behaviors/behaviors.go          named behaviors: a partition, a gap and an overlap
+  success/control_flow.go         if/switch/for/range, break/continue/labels, \old, multiple results
+  success/statement_contracts.go  proved breaks, continues and returns clauses
+  success/strings.go              equality, length, concatenation, byte indexing and substrings
+  failure/failures.go             bugs and wrong contracts that Why3 must reject
+  failure/statement_contracts.go  one incorrect clause for each kind of exit
 ```
 
 Each `.go` file has its generated WhyML next to it. For example, compare
@@ -27,8 +29,9 @@ proved without the plugin (or opened in `why3 ide`):
 regenerate them with the plugin (the default output is next to the source):
 
 ```sh
-./tools/dev exec bash -lc 'cd framework && for f in sort/insertion_sort success/control_flow success/strings behaviors/behaviors failure/failures; do
-    ./build/framework file --plugin whyml ../whyml-demo/$f.go; done'
+./tools/dev exec bash -lc 'cd framework && for f in ../whyml-demo/{sort,success,behaviors,failure}/*.go; do
+    ./build/framework file --plugin whyml "$f" || exit 1
+done'
 ```
 
 ## Running
@@ -159,6 +162,39 @@ Two goals intentionally fail at `x == 0`:
 
 In `Overlap`, the local `requires x < 0` restricts callers, but it is not a
 hypothesis of `overlap_disjoint_2`.
+
+### Statement contracts
+
+Statement contracts support abrupt exits through `breaks`, `continues` and
+`returns`. Each predicate is checked when the corresponding control transfer
+leaves the annotated statement.
+
+In [FirstPositive](success/statement_contracts.go), the loop scans a slice
+until it reaches zero or finds a positive value. The contract on the inner
+block describes all three exits. The [generated WhyML](success/statement_contracts.mlw)
+checks each clause immediately before the corresponding transfer.
+
+| Input | Exit from the block | Condition checked |
+|---|---|---|
+| `[]int{0}` | `break` stops the scan | `breaks stopped: a[i] == 0;` |
+| `[]int{-1}` | `continue` skips the negative value | `continues skipped: a[i] < 0;` |
+| `[]int{5}` | `return` gives the index of the positive value | `returns found: \result == i && a[i] > 0;` |
+
+The [failure example](failure/statement_contracts.go) uses the same Go code
+with three incorrect clauses. Each input above violates the corresponding
+clause, so Why3 should report three unproved goals in the
+[generated module](failure/statement_contracts.mlw).
+
+A `break` targeting a loop or switch inside the annotated statement is an
+internal exit. A `continues` postcondition is checked before the loop's post
+statement executes. The `returns` clause can refer to `\result` and
+`\result_N`. In statement postconditions, `\old` refers to the state at
+entry to the annotated statement.
+
+Statement contracts also support `requires`, `ensures` and named behaviors
+whose `assumes` predicates are evaluated at statement entry. Behavior selectors
+(`for`), completeness and disjointness clauses, and other statement contract
+clauses are currently unsupported.
 
 ## Go vs WhyML semantics
 

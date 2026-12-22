@@ -55,6 +55,15 @@ func TestPortfolio(t *testing.T) {
 	}
 }
 
+func TestUnknownAnswerRetainsReason(t *testing.T) {
+	raw := strings.Replace(valid, "Valid", `Unknown\n(sat)`, 1)
+	cfg := fake(t, "printf '%s\\n' '"+raw+"'; exit 2")
+	goals, err := Prove(t.Context(), cfg, "model.mlw")
+	if err != nil || len(goals) != 1 || goals[0].Proved || goals[0].Answers["z3"] != "Unknown (sat)" {
+		t.Fatal(goals, err)
+	}
+}
+
 func TestAbnormalExitAndMismatchedGoals(t *testing.T) {
 	for _, body := range []string{"echo '" + valid + "'; exit 1", "echo '" + valid + "'; exit 2", "if [ \"$3\" = z3 ]; then echo '" + valid + "'; else echo '" + strings.Replace(valid, "step", "other", 1) + "'; fi"} {
 		cfg := fake(t, body)

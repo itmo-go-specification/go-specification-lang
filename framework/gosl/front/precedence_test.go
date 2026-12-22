@@ -1,10 +1,48 @@
 package front
 
 import (
+	"encoding/json"
 	"testing"
 
 	specir "gpma/framework/gosl/ir"
 )
+
+func TestStatementContractJSONRoundTrip(t *testing.T) {
+	text := `/*@ breaks done: i == 2; continues i == 1; returns \result == i; */`
+	spec, err := BuildSpecModule([]RawSpecBlock{{
+		Text:  text,
+		Start: specir.Position{File: "test.go", Line: 1, Column: 1},
+		End:   specir.Position{File: "test.go", Offset: len(text)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.StatementContracts) != 1 || len(spec.FuncContracts) != 0 {
+		t.Fatalf("expected one statement contract, got %+v", spec)
+	}
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded specir.SpecModule
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	c := decoded.StatementContracts[0]
+	for _, tc := range []struct {
+		clauses []specir.NamedPredicate
+		label   string
+		want    string
+	}{
+		{c.Breaks, "done", "(i == 2)"},
+		{c.Continues, "", "(i == 1)"},
+		{c.Returns, "", `(\result == i)`},
+	} {
+		if len(tc.clauses) != 1 || tc.clauses[0].Label != tc.label || specir.Format(tc.clauses[0].Expr) != tc.want {
+			t.Errorf("unexpected clause %+v, want %q", tc.clauses, tc.want)
+		}
+	}
+}
 
 // parseRequires parses `/*@ requires <pred>; */` and returns the predicate.
 func parseRequires(t *testing.T, pred string) specir.Expr {

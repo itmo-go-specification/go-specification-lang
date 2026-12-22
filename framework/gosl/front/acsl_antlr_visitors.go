@@ -11,13 +11,17 @@ import (
 )
 
 func (b *ACSLBuilder) VisitAcsl_comment(ctx *acsl.Acsl_commentContext) interface{} {
+	if contract := ctx.Acsl_comment_contract(); contract != nil {
+		return b.Visit(contract)
+	}
+	return b.Visit(ctx.Acsl_body_comment())
+}
+
+func (b *ACSLBuilder) VisitAcsl_body_comment(ctx *acsl.Acsl_body_commentContext) interface{} {
 	switch {
 	case ctx.Acsl_comment_logic_defs() != nil:
 		log.Debug("logic defs\n")
 		return b.Visit(ctx.Acsl_comment_logic_defs())
-
-	case ctx.Acsl_comment_contract() != nil:
-		return b.Visit(ctx.Acsl_comment_contract())
 
 	case ctx.Acsl_comment_loop_annot() != nil:
 		return b.Visit(ctx.Acsl_comment_loop_annot())

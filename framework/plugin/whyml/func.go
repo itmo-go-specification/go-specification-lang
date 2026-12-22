@@ -45,15 +45,17 @@ type target struct {
 }
 
 type funcState struct {
-	decl     *funcDecl
-	vars     map[types.Object]*varInfo
-	used     map[string]bool
-	scope    *scope
-	targets  []*target
-	results  []*varInfo // named results, nil if unnamed
-	resTypes []types.Type
-	assigned map[types.Object]bool
-	tmp      int
+	decl               *funcDecl
+	vars               map[types.Object]*varInfo
+	used               map[string]bool
+	scope              *scope
+	targets            []*target
+	statementContracts []statementContractState
+	results            []*varInfo // named results, nil if unnamed
+	resultNames        []string   // result binders in the function contract
+	resTypes           []types.Type
+	assigned           map[types.Object]bool
+	tmp                int
 }
 
 func (t *translator) fresh(base string) string {
@@ -196,10 +198,10 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	}
 	res := sig.Results()
 	// Tuple binders in returns must not shadow parameters used in assumptions.
-	resultNames := make([]string, res.Len())
-	for i := range resultNames {
-		resultNames[i] = resultName(res.Len(), i)
-		fs.used[resultNames[i]] = true
+	fs.resultNames = make([]string, res.Len())
+	for i := range fs.resultNames {
+		fs.resultNames[i] = resultName(res.Len(), i)
+		fs.used[fs.resultNames[i]] = true
 	}
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
@@ -251,7 +253,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 				prologue = append(prologue, fmt.Sprintf("let ref %s = %s in", v.name, t.zeroValue(obj.Type(), id)))
 				if id.Name != "_" {
 					// In postconditions, a named result denotes the returned value.
-					resultScope.names[id.Name] = &varInfo{name: resultNames[i], typ: obj.Type()}
+					resultScope.names[id.Name] = &varInfo{name: fs.resultNames[i], typ: obj.Type()}
 				}
 				i++
 			}
@@ -263,7 +265,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	if info := t.astData.TryGetNodeInfo(f.decl); info != nil && info.FuncContract != nil {
 		fc := info.FuncContract
 		pre := &specCtx{scope: entryScope}
-		post := &specCtx{scope: contractScope, results: resultNames, resTypes: fs.resTypes, post: true}
+		post := &specCtx{scope: contractScope, results: fs.resultNames, resTypes: fs.resTypes, post: true}
 		addClauses := func(name, guard string, requires, ensures []specir.NamedPredicate) {
 			for _, r := range requires {
 				p := t.contractClause("requires", name, guard, r, pre)
@@ -271,8 +273,8 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			}
 			for _, e := range ensures {
 				p := t.contractClause("ensures", name, guard, e, post)
-				if len(resultNames) > 1 {
-					contract = append(contract, fmt.Sprintf("returns { (%s) -> %s }", strings.Join(resultNames, ", "), p))
+				if len(fs.resultNames) > 1 {
+					contract = append(contract, fmt.Sprintf("returns { (%s) -> %s }", strings.Join(fs.resultNames, ", "), p))
 				} else {
 					contract = append(contract, "ensures { "+p+" }")
 				}
@@ -309,7 +311,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	if world != "" {
 		body = t.protocolBody(f, world)
 	} else {
-		body = t.block(f.decl.Body.List, f.decl.Body.Lbrace, f.decl.Body.Rbrace)
+		body = t.blockBody(f.decl.Body)
 	}
 	t.popScope()
 	t.goals = append(t.goals, goals...)
@@ -362,7 +364,8 @@ func (t *translator) contractClause(kind, behavior, guard string, np specir.Name
 	p := t.pred(np.Expr, c)
 	if guard != "" {
 		// Activation depends on entry values even when the body mutates a slice.
-		if c.post {
+		// Statement guards already refer to the statement's entry label.
+		if c.post && c.oldLabel == "" {
 			guard = "(old (" + guard + "))"
 		}
 		p = "(" + guard + " -> " + p + ")"

@@ -602,10 +602,16 @@ acsl_comment_statement_contract
     ;
 
 acsl_comment
+    : acsl_comment_contract
+    | acsl_body_comment
+    ;
+
+// Inside a Go function, a contract containing only requires/ensures
+// describes a statement even though it also matches function_contract.
+acsl_body_comment
     : acsl_comment_logic_defs
     | acsl_comment_assertion
     | acsl_comment_loop_annot
-    | acsl_comment_contract
     | acsl_comment_statement_contract
     ;
 // own additions --- end

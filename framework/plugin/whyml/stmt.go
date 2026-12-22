@@ -44,6 +44,12 @@ func (t *translator) block(stmts []ast.Stmt, from, to token.Pos) []string {
 	return append(out, t.assertsBetween(prev, to)...)
 }
 
+func (t *translator) blockBody(b *ast.BlockStmt) []string {
+	return t.withStatementContracts(b, func() []string {
+		return t.block(b.List, b.Lbrace, b.Rbrace)
+	})
+}
+
 func (t *translator) assertsBetween(from, to token.Pos) []string {
 	if t.astData.Spec == nil {
 		return nil
@@ -59,6 +65,10 @@ func (t *translator) assertsBetween(from, to token.Pos) []string {
 }
 
 func (t *translator) stmt(s ast.Stmt) []string {
+	return t.withStatementContracts(s, func() []string { return t.stmtCore(s) })
+}
+
+func (t *translator) stmtCore(s ast.Stmt) []string {
 	switch s := s.(type) {
 	case *ast.EmptyStmt:
 		return nil
@@ -99,11 +109,11 @@ func (t *translator) stmt(s ast.Stmt) []string {
 	case *ast.LabeledStmt:
 		switch inner := s.Stmt.(type) {
 		case *ast.ForStmt:
-			return t.forStmt(inner, s.Label.Name)
+			return t.withStatementContracts(inner, func() []string { return t.forStmt(inner, s.Label.Name) })
 		case *ast.RangeStmt:
-			return t.rangeStmt(inner, s.Label.Name)
+			return t.withStatementContracts(inner, func() []string { return t.rangeStmt(inner, s.Label.Name) })
 		case *ast.SwitchStmt:
-			return t.switchStmt(inner, s.Label.Name)
+			return t.withStatementContracts(inner, func() []string { return t.switchStmt(inner, s.Label.Name) })
 		default:
 			t.unsupported(s, "labels are only supported on loops and switch statements")
 		}
@@ -386,6 +396,9 @@ func (t *translator) exprStmt(s *ast.ExprStmt) []string {
 }
 
 func (t *translator) returnStmt(s *ast.ReturnStmt) []string {
+	if t.hasReturnChecks() {
+		return t.returnWithChecks(s)
+	}
 	fs := t.fn
 	switch {
 	case len(fs.resTypes) == 0:
@@ -439,12 +452,12 @@ func (t *translator) ifStmt(s *ast.IfStmt) []string {
 	}
 	cond := t.expr(s.Cond)
 	out = append(out, "if "+cond.s+" then begin")
-	out = append(out, indent(append(t.block(s.Body.List, s.Body.Lbrace, s.Body.Rbrace), "()"))...)
+	out = append(out, indent(append(t.blockBody(s.Body), "()"))...)
 	if s.Else != nil {
 		out = append(out, "end else begin")
 		var els []string
 		if b, ok := s.Else.(*ast.BlockStmt); ok {
-			els = t.block(b.List, b.Lbrace, b.Rbrace)
+			els = t.blockBody(b)
 		} else {
 			els = t.stmt(s.Else)
 		}
@@ -470,44 +483,46 @@ func (t *translator) innermostLoop() *target {
 }
 
 func (t *translator) branch(s *ast.BranchStmt) []string {
-	find := func(loopOnly bool) *target {
+	find := func(loopOnly bool) (*target, int) {
 		for i := len(t.fn.targets) - 1; i >= 0; i-- {
 			tg := t.fn.targets[i]
 			if s.Label != nil {
 				if tg.label == s.Label.Name {
-					return tg
+					return tg, i
 				}
 				continue
 			}
 			if tg.isLoop || !loopOnly {
-				return tg
+				return tg, i
 			}
 		}
 		t.unsupported(s, "%s outside of a loop", s.Tok)
-		return nil
+		return nil, -1
 	}
 	switch s.Tok {
 	case token.BREAK:
-		tg := find(false)
+		tg, index := find(false)
+		checks := t.statementExitChecks(token.BREAK, index, nil)
 		if tg.isLoop && tg == t.innermostLoop() {
-			return []string{"break;"}
+			return append(checks, "break;")
 		}
 		// break in a switch leaves the switch; break L leaves an outer loop
 		if tg.breakExc == "" {
 			tg.breakExc = t.newException("Break")
 		}
-		return []string{"(raise " + tg.breakExc + ");"}
+		return append(checks, "(raise "+tg.breakExc+");")
 	case token.CONTINUE:
-		tg := find(true)
+		tg, index := find(true)
+		checks := t.statementExitChecks(token.CONTINUE, index, nil)
 		if tg == t.innermostLoop() && !tg.hasPost {
-			return []string{"continue;"}
+			return append(checks, "continue;")
 		}
 		// Go runs the post statement of the loop on continue; WhyML's
 		// continue would skip it.
 		if tg.contExc == "" {
 			tg.contExc = t.newException("Continue")
 		}
-		return []string{"(raise " + tg.contExc + ");"}
+		return append(checks, "(raise "+tg.contExc+");")
 	}
 	t.unsupported(s, "%s is not supported", s.Tok)
 	return nil
@@ -577,7 +592,7 @@ func (t *translator) forStmt(s *ast.ForStmt, label string) []string {
 	annots := t.loopAnnotations(s, nil, "")
 	tg := &target{isLoop: true, label: label, hasPost: s.Post != nil}
 	t.pushTarget(tg)
-	body := t.block(s.Body.List, s.Body.Lbrace, s.Body.Rbrace)
+	body := t.blockBody(s.Body)
 	t.popTarget()
 	var post []string
 	if s.Post != nil {
@@ -654,7 +669,7 @@ func (t *translator) rangeLoop(s *ast.RangeStmt, label string, out []string, n s
 		}
 		body = append(body, t.bindNew(id, t.info.Defs[id], elemRead(counter)))
 	}
-	body = append(body, t.block(s.Body.List, s.Body.Lbrace, s.Body.Rbrace)...)
+	body = append(body, t.blockBody(s.Body)...)
 	t.popScope()
 	t.popTarget()
 
@@ -683,6 +698,20 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 	}
 	tg := &target{label: label}
 	t.pushTarget(tg)
+	// A break exits the body abruptly, then the switch completes normally.
+	chain := t.withStatementContracts(s.Body, func() []string {
+		return t.switchCases(s, tag, tagType)
+	})
+	t.popTarget()
+	if tg.breakExc != "" {
+		wrapped := []string{"try"}
+		wrapped = append(wrapped, indent(append(chain, "()"))...)
+		chain = append(wrapped, "with "+tg.breakExc+" -> () end;")
+	}
+	return beginEnd(append(out, chain...))
+}
+
+func (t *translator) switchCases(s *ast.SwitchStmt, tag string, tagType types.Type) []string {
 	var defaultBody []string
 	type arm struct {
 		cond string
@@ -697,7 +726,7 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 			}
 		}
 		end := cc.End()
-		body := t.block(cc.Body, cc.Colon, end)
+		body := t.withStatementContracts(cc, func() []string { return t.block(cc.Body, cc.Colon, end) })
 		if cc.List == nil {
 			defaultBody = body
 			continue
@@ -724,8 +753,6 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 		}
 		arms = append(arms, arm{cond: strings.Join(conds, " || "), body: body})
 	}
-	t.popTarget()
-
 	var chain []string
 	for i, a := range arms {
 		kw := "if"
@@ -742,11 +769,5 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 	} else {
 		chain = beginEnd(defaultBody)
 	}
-	if tg.breakExc != "" {
-		wrapped := []string{"try"}
-		wrapped = append(wrapped, indent(append(chain, "()"))...)
-		chain = append(wrapped, "with "+tg.breakExc+" -> () end;")
-	}
-	out = append(out, chain...)
-	return beginEnd(out)
+	return chain
 }

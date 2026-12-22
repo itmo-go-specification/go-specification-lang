@@ -124,7 +124,7 @@ func (p *protocol) expand(proc *process, f *funcDecl) {
 		p.unsupported(f.decl, "generic protocols are unsupported")
 	}
 	ast.Inspect(f.decl, func(n ast.Node) bool {
-		if info := p.nodes[n]; info != nil && (info.LoopSpec != nil || len(info.Asserts) > 0 || (info.FuncContract != nil && proc.id != 0)) {
+		if info := p.nodes[n]; info != nil && (info.LoopSpec != nil || len(info.Asserts) > 0 || len(info.StatementContracts) > 0 || (info.FuncContract != nil && proc.id != 0)) {
 			p.unsupported(n, "only entry contracts are supported in concurrent code")
 		}
 		return true

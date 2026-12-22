@@ -44,6 +44,7 @@ func TestProtocolRejected(t *testing.T) {
 		{"dynamic", "func f(a chan<- int,n int){for i:=0;i<n;i++{a<-i}}", "go f(c,n);<-c", "static bound"},
 		{"select", "", "select{case <-c:}", "unsupported statement"},
 		{"worker contract", "/*@ requires x>0; */\nfunc f(a chan<- int,x int){a<-x}", "go f(c,n);<-c", "only entry contracts"},
+		{"statement contract", "func f(a chan<- int){a<-1}", "go f(c);<-c; /*@ returns \\false; */ return", "only entry contracts"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, d := translateSource(t, "package p\n"+tc.decl+"\nfunc run(n int){ c:=make(chan int);"+tc.body+" }")

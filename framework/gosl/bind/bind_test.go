@@ -2,11 +2,54 @@ package bind
 
 import (
 	"go/ast"
-	"gpma/framework/gosl/front"
-	"gpma/framework/parser"
+	goparser "go/parser"
+	"go/token"
 	"path/filepath"
 	"testing"
+
+	"gpma/framework/data"
+	"gpma/framework/gosl/front"
+	"gpma/framework/parser"
 )
+
+func TestBindStatementContracts(t *testing.T) {
+	const src = `package p
+func G() {}
+func F(x int) {
+    x++
+    /*@ requires x >= 0; ensures x >= 0; */
+    var q = 1
+    /*@ behavior positive: assumes q > 0; ensures q == 1; */
+    G()
+    _ = q
+}
+/*@ requires x > 0; */
+func H(x int) {}
+`
+	fset := token.NewFileSet()
+	file, err := goparser.ParseFile(fset, "input.go", src, goparser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := front.BuildSpecModule(front.CollectRawBlocks(fset, file, "input.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.FuncContracts) != 1 || len(spec.StatementContracts) != 2 {
+		t.Fatalf("unexpected contract classification: %+v", spec)
+	}
+	bound, err := Bind(data.NewASTData(file, fset, "input.go"), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmts := file.Decls[1].(*ast.FuncDecl).Body.List
+	for i, contract := range spec.StatementContracts {
+		info := bound.TryGetNodeInfo(stmts[i+1])
+		if info == nil || len(info.StatementContracts) != 1 || info.StatementContracts[0] != contract {
+			t.Errorf("missing contract on %T", stmts[i+1])
+		}
+	}
+}
 
 func TestBindFuncContracts(t *testing.T) {
 	sourcesDir := "../../test/notation/contracts"

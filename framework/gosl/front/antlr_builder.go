@@ -58,7 +58,12 @@ func buildSpecModuleACSL_ANTLR(spec *specir.SpecModule, blocks []RawSpecBlock) (
 		parser.RemoveErrorListeners()
 		parser.AddErrorListener(parseErrors)
 
-		tree := parser.Acsl_comment()
+		var tree antlr.ParseTree
+		if block.InFunction {
+			tree = parser.Acsl_body_comment()
+		} else {
+			tree = parser.Acsl_comment()
+		}
 		if parseErrors.err != nil {
 			return nil, fmt.Errorf("parse ACSL block %d in %s: %w", i+1, block.Start.File, parseErrors.err)
 		}

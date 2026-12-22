@@ -17,6 +17,8 @@ type statementContractState struct {
 	entryLabel  string
 	guard       string
 	targetDepth int
+	breaks      []string
+	continues   []string
 }
 
 func (t *translator) withStatementContracts(stmt ast.Stmt, translate func() []string) []string {
@@ -49,6 +51,15 @@ func (t *translator) withStatementContracts(stmt ast.Stmt, translate func() []st
 				state.guard = "((" + strings.Join(guards, " /\\ ") + ") at " + label + ")"
 			}
 			out = append(out, t.statementAssertions("requires", clauses.Requires, pre, state.guard)...)
+			// Check every clause even if the statement has no matching exit.
+			exit := &specCtx{scope: entryScope, oldLabel: label}
+			state.breaks = t.statementAssertions("breaks", clauses.Breaks, exit, state.guard)
+			state.continues = t.statementAssertions("continues", clauses.Continues, exit, state.guard)
+			// Actual return values are only available at each return site.
+			exit.post, exit.results, exit.resTypes = true, fs.resultNames, fs.resTypes
+			for _, p := range clauses.Returns {
+				t.pred(p.Expr, exit)
+			}
 			fs.statementContracts = append(fs.statementContracts, state)
 		}
 		add(&contract.StatementClauses, nil)
@@ -81,14 +92,13 @@ func (t *translator) statementExitChecks(kind token.Token, targetIndex int, resu
 		if targetIndex >= state.targetDepth {
 			continue // the target belongs to the annotated statement
 		}
-		c := &specCtx{scope: state.scope, oldLabel: state.entryLabel}
 		switch kind {
 		case token.BREAK:
-			out = append(out, t.statementAssertions("breaks", state.clauses.Breaks, c, state.guard)...)
+			out = append(out, state.breaks...)
 		case token.CONTINUE:
-			out = append(out, t.statementAssertions("continues", state.clauses.Continues, c, state.guard)...)
+			out = append(out, state.continues...)
 		case token.RETURN:
-			c.post, c.results, c.resTypes = true, results, t.fn.resTypes
+			c := &specCtx{scope: state.scope, oldLabel: state.entryLabel, post: true, results: results, resTypes: t.fn.resTypes}
 			out = append(out, t.statementAssertions("returns", state.clauses.Returns, c, state.guard)...)
 		}
 	}

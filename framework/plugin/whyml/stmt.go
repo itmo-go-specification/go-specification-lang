@@ -698,6 +698,20 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 	}
 	tg := &target{label: label}
 	t.pushTarget(tg)
+	// A break exits the body abruptly, then the switch completes normally.
+	chain := t.withStatementContracts(s.Body, func() []string {
+		return t.switchCases(s, tag, tagType)
+	})
+	t.popTarget()
+	if tg.breakExc != "" {
+		wrapped := []string{"try"}
+		wrapped = append(wrapped, indent(append(chain, "()"))...)
+		chain = append(wrapped, "with "+tg.breakExc+" -> () end;")
+	}
+	return beginEnd(append(out, chain...))
+}
+
+func (t *translator) switchCases(s *ast.SwitchStmt, tag string, tagType types.Type) []string {
 	var defaultBody []string
 	type arm struct {
 		cond string
@@ -739,8 +753,6 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 		}
 		arms = append(arms, arm{cond: strings.Join(conds, " || "), body: body})
 	}
-	t.popTarget()
-
 	var chain []string
 	for i, a := range arms {
 		kw := "if"
@@ -757,11 +769,5 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 	} else {
 		chain = beginEnd(defaultBody)
 	}
-	if tg.breakExc != "" {
-		wrapped := []string{"try"}
-		wrapped = append(wrapped, indent(append(chain, "()"))...)
-		chain = append(wrapped, "with "+tg.breakExc+" -> () end;")
-	}
-	out = append(out, chain...)
-	return beginEnd(out)
+	return chain
 }

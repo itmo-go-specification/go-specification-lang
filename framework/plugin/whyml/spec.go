@@ -41,6 +41,23 @@ func (b *boundScope) lookup(name string) *boundScope {
 	return nil
 }
 
+// A binder must not capture a generated local (including a return value)
+// or another binder whose source name normalizes to the same WhyML name.
+func (t *translator) boundName(name string, bound *boundScope) string {
+	base := lident(name)
+	candidate := base
+	for i := 1; ; i++ {
+		used := t.globalUsed[candidate] || t.fn != nil && t.fn.used[candidate]
+		for b := bound; !used && b != nil; b = b.parent {
+			used = b.why == candidate
+		}
+		if !used {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s%d", base, i)
+	}
+}
+
 type skind int
 
 const (
@@ -417,7 +434,7 @@ func (t *translator) quantifier(e *specir.ExprQuantifier, c *specCtx) string {
 		if ty == "" {
 			t.specErr(e, "quantification over %s is not supported", v.Type)
 		}
-		why := lident(v.Name)
+		why := t.boundName(v.Name, inner.bound)
 		inner.bound = &boundScope{parent: inner.bound, name: v.Name, why: why, typ: v.Type}
 		binders = append(binders, why+": "+ty)
 	}
@@ -492,7 +509,7 @@ func (t *translator) logicDecl(d *specir.LogicDecl) (text string, err error) {
 		if ty == "" {
 			return "", fmt.Errorf("parameter %s of %s: type %s is not supported (only integer and boolean)", p.Name, d.Name, p.Type)
 		}
-		why := lident(p.Name)
+		why := t.boundName(p.Name, c.bound)
 		c.bound = &boundScope{parent: c.bound, name: p.Name, why: why, typ: p.Type}
 		params = append(params, fmt.Sprintf("(%s: %s)", why, ty))
 	}

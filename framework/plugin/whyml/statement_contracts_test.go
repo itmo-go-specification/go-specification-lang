@@ -10,6 +10,84 @@ import (
 	"unicode"
 )
 
+func TestStatementContractNormalExit(t *testing.T) {
+	got, diags := translateSource(t, `package p
+/*@ requires x >= 0; ensures \result == x + 1; */
+func increment(x int) int {
+    /*@ requires before: x >= 0; ensures after: x == \old(x) + 1; */
+    x++
+    //@ requires ready: x > 0;
+    //@ returns \result == x;
+    return x
+}
+/*@ ensures \result == 0; */
+func zero() int { return 0 }
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	flat := strings.Join(strings.Fields(got), " ")
+	assertContains(t, flat,
+		"requires { [@expl:requires] (x >= 0) }",
+		"assert { [@expl:requires before] (x1 >= 0) }; x1 <- (x1 + 1); assert { [@expl:ensures after] (x1 = ((x1 at Stmt1) + 1)) };",
+		"assert { [@expl:requires ready] (x1 > 0) };",
+		"[@expl:returns]", "ensures { [@expl:ensures] (result = 0) }")
+}
+
+func TestStatementContractSwitchBody(t *testing.T) {
+	got, diags := translateSource(t, `package p
+func f(x int) int {
+    /*@ breaks outer: \false; ensures done: x >= 0; */
+    switch x /*@ breaks inner: x == 0; returns \result == x; ensures normal: x > 0; */ {
+    case 0: break
+    case -1: return x
+    default: x = 1
+    }
+    return 0
+}
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	flat := strings.Join(strings.Fields(got), " ")
+	assertContains(t, flat,
+		"[@expl:breaks inner] (x1 = 0) }; (raise Break);",
+		"[@expl:returns]", "[@expl:ensures normal] (x1 > 0) }; () with Break -> () end;",
+		"[@expl:ensures done] (x1 >= 0)")
+	if strings.Contains(got, "breaks outer") || strings.Count(got, "[@expl:returns]") != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestStatementContractQuantifierCapture(t *testing.T) {
+	got, diags := translateSource(t, `package p
+func f(x int) int {
+    /*@ returns \exists integer r2, x1; r2 == 42 && \result == 42 && x1 != x; */
+    { x = 1; return 0 }
+}
+`)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	assertContains(t, got, "let r2 = 0 in", "exists r21: int, x11: int.", "(r21 = 42)", "(r2 = 42)", "(x11 <> x1)")
+}
+
+func TestStatementContractUnusedExitDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ clause, want string }{
+		{`breaks missing == 1;`, `unknown identifier "missing"`},
+		{`continues \result == 1;`, `\result is only allowed`},
+		{`returns \result_1 == 1;`, `\result_1 does not exist`},
+		{`behavior b: assumes x > 0; returns \old(\result) == x;`, `\result has no value at statement entry`},
+	} {
+		t.Run(tc.clause, func(t *testing.T) {
+			_, diags := translateSource(t, "package p\nfunc f(x int) int {\n/*@ "+tc.clause+" */\nx++\nreturn x\n}")
+			if len(diags) != 1 || diags[0].Warning || diags[0].Pos.Line != 3 || !strings.Contains(diags[0].Message, tc.want) {
+				t.Fatalf("want %q at line 3, got %+v", tc.want, diags)
+			}
+		})
+	}
+}
+
 func TestStatementContractAbruptExits(t *testing.T) {
 	got, diags := translateSource(t, `package p
 func f(n int) int {
@@ -155,6 +233,22 @@ func validReturn(n int) int {
 func invalidReturn() int {
     /*@ returns \result == 2; */ return 1
 }
+func invalidCapture() int {
+    /*@ returns \exists integer r2; r2 == 42 && \result == 42; */ return 0
+}
+func invalidSwitch(x int) int {
+    switch x /*@ returns \false; */ { case 1: return 1 }
+    return 0
+}
+func invalidNormal() int {
+    x := 0
+    /*@ ensures x == 0; */ x++
+    return x
+}
+func validUnusedExit(x int) int {
+    /*@ breaks \false; continues \false; returns \result == 42; ensures x == \old(x)+1; */ x++
+    return 0
+}
 `)
 	if len(diags) != 0 {
 		t.Fatalf("unexpected diagnostics: %+v", diags)
@@ -174,6 +268,8 @@ func invalidReturn() int {
 		"validBreak'vc": true, "internalBreak'vc": true,
 		"validContinue'vc": true, "validReturn'vc": true,
 		"invalidBreak'vc": false, "invalidContinue'vc": false, "invalidReturn'vc": false,
+		"invalidCapture'vc": false, "invalidSwitch'vc": false, "invalidNormal'vc": false,
+		"validUnusedExit'vc": true,
 	}
 	for _, goal := range goals {
 		name := goal.Goal

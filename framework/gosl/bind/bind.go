@@ -20,7 +20,9 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		return true
 	})
 
-	sort.Slice(nodes, func(i, j int) bool {
+	// Preserve parent-first AST order for identical spans, e.g. a declaration
+	// statement and the declaration it wraps.
+	sort.SliceStable(nodes, func(i, j int) bool {
 		iPosition := astData.FileSet.Position(nodes[i].Pos())
 		jPosition := astData.FileSet.Position(nodes[j].Pos())
 		if iPosition.Offset == jPosition.Offset {

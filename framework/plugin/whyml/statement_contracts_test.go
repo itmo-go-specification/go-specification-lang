@@ -101,6 +101,7 @@ func empty() {
 
 func TestStatementContractOldAndBehavior(t *testing.T) {
 	got, diags := translateSource(t, `package p
+/*@ behavior positive: assumes n > 0; ensures \result == n + 1; */
 func f(n int) int {
     /*@
     behavior positive:
@@ -113,7 +114,10 @@ func f(n int) int {
 	if len(diags) != 0 {
 		t.Fatalf("unexpected diagnostics: %+v", diags)
 	}
-	assertContains(t, got, "label Stmt1 in", "((n1 > 0)) at Stmt1", "(n1 at Stmt1)", "[@expl:returns]")
+	assertContains(t, got,
+		"ensures { [@expl:ensures behavior positive] ((old ((n > 0))) -> (result = (n + 1))) }",
+		"label Stmt1 in",
+		"[@expl:returns] ((((n1 > 0)) at Stmt1) -> (r2 = ((n1 at Stmt1) + 1)))")
 }
 
 func TestStatementContractProofs(t *testing.T) {
@@ -161,9 +165,8 @@ func invalidReturn() int {
 	}
 	cfg := NewWhyMLPlugin().prover
 	cfg.Provers = []string{"z3"}
-	// Retain the solver's reason: Prove normalises both "unknown" and
-	// "sat" to the status Unknown when reporting Why3 results.
-	goals, err := runWhy3(t.Context(), cfg, "z3", path)
+	cfg.NoSplit = true
+	goals, err := Prove(t.Context(), cfg, path)
 	if err != nil {
 		t.Fatalf("proof failed: %v\n%s", err, got)
 	}
@@ -173,8 +176,8 @@ func invalidReturn() int {
 		"invalidBreak'vc": false, "invalidContinue'vc": false, "invalidReturn'vc": false,
 	}
 	for _, goal := range goals {
-		name := goal.Term.GoalName
-		answer := goal.ProverResult.Answer
+		name := goal.Goal
+		answer := goal.Answers["z3"]
 		proved, exists := want[name]
 		if !exists || (answer == "Valid") != proved {
 			t.Errorf("unexpected proof result: %s (%s)", name, answer)

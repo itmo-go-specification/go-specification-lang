@@ -63,6 +63,17 @@ func formatExpr(sb *strings.Builder, e Expr) {
 		sb.WriteString("[")
 		formatExpr(sb, t.Index)
 		sb.WriteString("]")
+	case *ExprSlice:
+		formatExpr(sb, t.Base)
+		sb.WriteString("[")
+		if t.Low != nil {
+			formatExpr(sb, t.Low)
+		}
+		sb.WriteString(":")
+		if t.High != nil {
+			formatExpr(sb, t.High)
+		}
+		sb.WriteString("]")
 	case *ExprCall:
 		sb.WriteString(t.Name)
 		sb.WriteString("(")

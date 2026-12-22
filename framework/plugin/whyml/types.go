@@ -1,6 +1,7 @@
 package whyml
 
 import (
+	"fmt"
 	"go/ast"
 	"go/types"
 	"strings"
@@ -19,6 +20,41 @@ func isBool(typ types.Type) bool {
 	return ok && b.Info()&types.IsBoolean != 0
 }
 
+func isString(typ types.Type) bool {
+	basic, ok := typ.Underlying().(*types.Basic)
+	return ok && basic.Info()&types.IsString != 0
+}
+
+const stringPrelude = `  use seq.Seq as Bytes
+  type go_octet = < range 0 255 >
+  val go_string_equal (left right: Bytes.seq go_octet) : bool
+    ensures { result <-> left = right }
+  val function go_byte_at (text: Bytes.seq go_octet) (idx: int) : int
+    requires { 0 <= idx < Bytes.length text }
+    ensures { result = go_octet'int (Bytes.get text idx) }
+`
+
+func (t *translator) stringLit(value string) string {
+	t.usesStrings = true
+	var literal strings.Builder
+	for _, octet := range []byte(value) {
+		fmt.Fprintf(&literal, "(Bytes.cons (%d:go_octet) ", octet)
+	}
+	literal.WriteString("(Bytes.empty : Bytes.seq go_octet)")
+	literal.WriteString(strings.Repeat(")", len(value)))
+	return literal.String()
+}
+
+func lengthFunc(typ types.Type) string {
+	if isString(typ) {
+		return "Bytes.length"
+	}
+	if _, ok := sliceElem(typ); ok {
+		return "length"
+	}
+	return ""
+}
+
 func sliceElem(typ types.Type) (types.Type, bool) {
 	s, ok := typ.Underlying().(*types.Slice)
 	if !ok {
@@ -27,14 +63,17 @@ func sliceElem(typ types.Type) (types.Type, bool) {
 	return s.Elem(), true
 }
 
-// whyType maps a Go type to a WhyML type. Only integers, booleans and slices
-// of those are supported.
+// whyType maps a Go type to a WhyML type.
 func (t *translator) whyType(typ types.Type, at ast.Node) string {
 	if isInteger(typ) {
 		return "int"
 	}
 	if isBool(typ) {
 		return "bool"
+	}
+	if isString(typ) {
+		t.usesStrings = true
+		return "(Bytes.seq go_octet)"
 	}
 	if elem, ok := sliceElem(typ); ok {
 		t.usesSlices = true
@@ -54,6 +93,9 @@ func (t *translator) zeroValue(typ types.Type, at ast.Node) string {
 	}
 	if isBool(typ) {
 		return "false"
+	}
+	if isString(typ) {
+		return t.stringLit("")
 	}
 	if _, ok := sliceElem(typ); ok {
 		// A nil slice has length 0.

@@ -259,6 +259,17 @@ ensures  \exists integer i; 0 <= i && i < n && \result == a[i];
 */
 ```
 
+Для нескольких переменных плагин создаёт вложенные циклы. У каждой
+переменной должны быть явные нижняя и верхняя границы. Границы внутреннего
+цикла могут зависеть от индекса внешнего цикла.
+
+```c
+/*@
+requires \forall i, j integer; 0 <= i < n && i <= j < n ==> a[i] <= a[j];
+ensures  \exists i, j integer; 0 <= i < n && 0 <= j < n && a[i] + a[j] == \result;
+*/
+```
+
 Генерируемый код использует IIFE (immediately-invoked function expression) с циклом `for`:
 
 ```go

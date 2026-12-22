@@ -335,6 +335,10 @@ func (t *translator) opAssign(s *ast.AssignStmt) []string {
 		t.unsupported(s, "assignment operator %s is not supported", s.Tok)
 	}
 	t.checkOrder(s.Lhs[0], s.Rhs[0])
+	if op == token.ADD && isString(t.typeOf(s.Lhs[0])) {
+		right := t.expr(s.Rhs[0])
+		return t.update(s.Lhs[0], func(old pexpr) pexpr { return t.apply("Bytes.(++)", "", old, right) })
+	}
 	t.requireInteger(s.Lhs[0])
 	y := t.expr(s.Rhs[0])
 	return t.update(s.Lhs[0], func(old pexpr) pexpr { return t.arithOp(op, old, y, s) })
@@ -722,6 +726,10 @@ func (t *translator) switchStmt(s *ast.SwitchStmt, label string) []string {
 			if isBool(tagType) {
 				v := t.expr(e).s
 				conds = append(conds, fmt.Sprintf("(if %s then %s else not %s)", tag, v, v))
+				continue
+			}
+			if isString(tagType) {
+				conds = append(conds, t.apply("go_string_equal", "", pexpr{s: tag}, t.expr(e)).s)
 				continue
 			}
 			if !isInteger(tagType) {

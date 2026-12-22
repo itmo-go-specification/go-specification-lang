@@ -1,0 +1,18 @@
+module SieveChecks
+  use int.Int
+  use number.Prime
+  use number.Divisibility
+  use channel.History
+  use progress.Progress
+  use pipeline.Pipeline
+  use sieve.Sieve
+
+  let ghost first_rounds (r: run) : unit =
+    let a = forward r (boot ()) in
+    let b = forward r a in
+    let c = forward r b in
+    assert { divides 2 4 /\ not (prime 4) };
+    assert { a.output.cursor = 1 /\ last a.output = 2 };
+    assert { b.output.cursor = 2 /\ last b.output = 3 };
+    assert { c.output = b.output /\ (input c.chain).cursor = 3 }
+end

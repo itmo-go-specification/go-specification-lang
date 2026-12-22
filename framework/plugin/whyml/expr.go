@@ -110,6 +110,8 @@ func (t *translator) expr(e ast.Expr) pexpr {
 		return t.unary(e)
 	case *ast.IndexExpr:
 		return t.index(e)
+	case *ast.SliceExpr:
+		return t.slice(e)
 	case *ast.CallExpr:
 		return t.callExpr(e)
 	case *ast.CompositeLit:
@@ -129,6 +131,8 @@ func (t *translator) constant(tv types.TypeAndValue, at ast.Expr) string {
 		return "false"
 	case constant.Int:
 		return intLit(tv.Value.ExactString())
+	case constant.String:
+		return t.stringLit(constant.StringVal(tv.Value))
 	default:
 		t.unsupported(at, "constant %s is not supported", tv.Value)
 	}
@@ -149,6 +153,10 @@ var arithOps = map[token.Token]string{
 
 func (t *translator) binary(e *ast.BinaryExpr) pexpr {
 	switch e.Op {
+	case token.ADD:
+		if isString(t.typeOf(e)) {
+			return t.apply("Bytes.(++)", "", t.expr(e.X), t.expr(e.Y))
+		}
 	case token.LAND, token.LOR:
 		// Short-circuit evaluation, as in WhyML.
 		l, r := t.expr(e.X), t.expr(e.Y)
@@ -195,6 +203,13 @@ func (t *translator) comparison(op token.Token, x, y ast.Expr, at ast.Node) pexp
 		// l is evaluated before r in both branches: Go order.
 		return pexpr{s: s, call: l.call || r.call}
 	}
+	if isString(xt) && (op == token.EQL || op == token.NEQ) {
+		equal := t.apply("go_string_equal", "", l, r)
+		if op == token.NEQ {
+			equal.s = "(not " + equal.s + ")"
+		}
+		return equal
+	}
 	if !isInteger(xt) {
 		t.unsupported(at, "comparison of %s values is not supported", xt)
 	}
@@ -224,6 +239,9 @@ func (t *translator) unary(e *ast.UnaryExpr) pexpr {
 }
 
 func (t *translator) index(e *ast.IndexExpr) pexpr {
+	if isString(t.typeOf(e.X)) {
+		return t.apply("go_byte_at", t.loc(e), t.expr(e.X), t.expr(e.Index))
+	}
 	if _, ok := sliceElem(t.typeOf(e.X)); !ok {
 		t.unsupported(e, "indexing values of type %s is not supported", t.typeOf(e.X))
 	}
@@ -232,6 +250,34 @@ func (t *translator) index(e *ast.IndexExpr) pexpr {
 	return t.combine(func(ops []string) string {
 		return "(" + withLoc(loc, ops[0]+"["+ops[1]+"]") + ")"
 	}, t.expr(e.X), t.expr(e.Index))
+}
+
+func (t *translator) slice(e *ast.SliceExpr) pexpr {
+	if !isString(t.typeOf(e.X)) || e.Slice3 {
+		t.unsupported(e, "slicing is only supported for strings")
+	}
+	base := t.expr(e.X)
+	var low, high pexpr
+	if e.Low != nil {
+		low = t.expr(e.Low)
+	}
+	if e.High != nil {
+		high = t.expr(e.High)
+	}
+	return t.substring(t.loc(e), base, low, high)
+}
+
+func (t *translator) substring(loc string, base, low, high pexpr) pexpr {
+	if high.s == "" {
+		if low.s == "" {
+			return base
+		}
+		return t.apply("Bytes.([_..])", loc, base, low)
+	}
+	if low.s == "" {
+		low.s = "0"
+	}
+	return t.apply("Bytes.([..])", loc, base, low, high)
 }
 
 func (t *translator) callExpr(e *ast.CallExpr) pexpr {
@@ -244,6 +290,9 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 		}
 	}
 	callee := t.calledFunc(e)
+	if t.concurrent[callee] || t.workers[callee] != nil {
+		t.unsupported(e, "ordinary calls to concurrent entries or workers are unsupported")
+	}
 	name, ok := t.funcNames[callee]
 	if !ok {
 		t.unsupported(e, "call of %s is not supported", types.ExprString(e.Fun))
@@ -272,7 +321,9 @@ func (t *translator) conversion(e *ast.CallExpr) pexpr {
 		t.unsupported(e, "malformed conversion")
 	}
 	to, from := t.typeOf(e), t.typeOf(e.Args[0])
-	if isBool(to) && isBool(from) || isInteger(to) && isInteger(from) {
+	if isBool(to) && isBool(from) ||
+		isInteger(to) && isInteger(from) ||
+		isString(to) && isString(from) {
 		return t.expr(e.Args[0])
 	}
 	t.unsupported(e, "conversion from %s to %s is not supported", from, to)
@@ -282,10 +333,12 @@ func (t *translator) conversion(e *ast.CallExpr) pexpr {
 func (t *translator) builtin(name string, e *ast.CallExpr) pexpr {
 	switch name {
 	case "len":
-		if _, ok := sliceElem(t.typeOf(e.Args[0])); !ok {
-			t.unsupported(e, "len of %s is not supported", t.typeOf(e.Args[0]))
+		typ := t.typeOf(e.Args[0])
+		fn := lengthFunc(typ)
+		if fn == "" {
+			t.unsupported(e, "len of %s is not supported", typ)
 		}
-		return t.apply("length", "", t.expr(e.Args[0]))
+		return t.apply(fn, "", t.expr(e.Args[0]))
 	case "make":
 		elem, ok := sliceElem(t.typeOf(e))
 		if !ok || len(e.Args) < 2 {

@@ -32,3 +32,7 @@ build module dir="build":
 
 container:
     docker run --rm -it -v $(pwd):/work {{ container }}
+
+# WhyML verification component
+whyml target="check":
+    make -C whyml {{ target }}

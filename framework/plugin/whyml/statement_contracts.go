@@ -68,7 +68,7 @@ func (t *translator) withStatementContracts(stmt ast.Stmt, translate func() []st
 func (t *translator) statementAssertions(kind string, predicates []specir.NamedPredicate, c *specCtx, guard string) []string {
 	var out []string
 	for _, p := range predicates {
-		out = append(out, "assert { "+t.guardedClause(kind, p, c, guard)+" };")
+		out = append(out, "assert { "+t.contractClause(kind, "", guard, p, c)+" };")
 	}
 	return out
 }

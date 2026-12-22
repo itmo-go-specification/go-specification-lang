@@ -126,6 +126,15 @@ type ExprIndex struct {
 
 func (*ExprIndex) exprNode() {}
 
+type ExprSlice struct {
+	BaseExpr
+	Base Expr
+	Low  Expr
+	High Expr
+}
+
+func (*ExprSlice) exprNode() {}
+
 // ExprCall - Ex: call (Count(a, n, v)).
 // term ::= ident ( term (, term)* )   (* function application *)
 // pred ::= ident ( term (, term)* )   (* predicate application *)

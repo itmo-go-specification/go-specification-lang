@@ -62,6 +62,8 @@ type exprJSON struct {
 	// Index
 	Base  *exprJSON `json:"base,omitempty"`
 	Index *exprJSON `json:"index,omitempty"`
+	Low   *exprJSON `json:"low,omitempty"`
+	High  *exprJSON `json:"high,omitempty"`
 
 	// Result
 	ResultIndex int `json:"resultIndex,omitempty"`
@@ -148,6 +150,20 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			Base:  base,
 			Index: idx,
 		}, nil
+	case *ExprSlice:
+		base, err := marshalExpr(t.Base)
+		if err != nil {
+			return nil, err
+		}
+		low, err := marshalExpr(t.Low)
+		if err != nil {
+			return nil, err
+		}
+		high, err := marshalExpr(t.High)
+		if err != nil {
+			return nil, err
+		}
+		return &exprJSON{Kind: "slice", Span: t.GetSpan(), Base: base, Low: low, High: high}, nil
 	case *ExprCall:
 		args := make([]*exprJSON, 0, len(t.Args))
 		for _, a := range t.Args {
@@ -333,6 +349,20 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			Base:     base,
 			Index:    idx,
 		}, nil
+	case "slice":
+		base, err := unmarshalExpr(j.Base)
+		if err != nil {
+			return nil, err
+		}
+		low, err := unmarshalExpr(j.Low)
+		if err != nil {
+			return nil, err
+		}
+		high, err := unmarshalExpr(j.High)
+		if err != nil {
+			return nil, err
+		}
+		return &ExprSlice{BaseExpr: BaseExpr{Span: j.Span}, Base: base, Low: low, High: high}, nil
 	case "call":
 		args := make([]Expr, 0, len(j.Args))
 		for _, aj := range j.Args {
@@ -538,34 +568,37 @@ func (d *LogicDecl) UnmarshalJSON(data []byte) error {
 // FuncContract includes Expr through Requires/Ensures (NamedPredicate already handled).
 func (c FuncContract) MarshalJSON() ([]byte, error) {
 	type alias struct {
-		FuncName     string           `json:"funcName"`
-		RecvTypeName string           `json:"recvTypeName,omitempty"`
-		Span         Span             `json:"span,omitempty"`
-		Requires     []NamedPredicate `json:"requires,omitempty"`
-		Ensures      []NamedPredicate `json:"ensures,omitempty"`
-		Behaviors    []Behavior       `json:"behaviors,omitempty"`
-		Assigns      LocationSet      `json:"assigns"`
+		FuncName        string           `json:"funcName"`
+		RecvTypeName    string           `json:"recvTypeName,omitempty"`
+		Span            Span             `json:"span,omitempty"`
+		Requires        []NamedPredicate `json:"requires,omitempty"`
+		Ensures         []NamedPredicate `json:"ensures,omitempty"`
+		Behaviors       []Behavior       `json:"behaviors,omitempty"`
+		BehaviorClauses []BehaviorClause `json:"behaviorClauses,omitempty"`
+		Assigns         LocationSet      `json:"assigns"`
 	}
 	return json.Marshal(alias{
-		FuncName:     c.FuncName,
-		RecvTypeName: c.RecvTypeName,
-		Span:         c.Span,
-		Requires:     c.Requires,
-		Ensures:      c.Ensures,
-		Behaviors:    c.Behaviors,
-		Assigns:      c.Assigns,
+		FuncName:        c.FuncName,
+		RecvTypeName:    c.RecvTypeName,
+		Span:            c.Span,
+		Requires:        c.Requires,
+		Ensures:         c.Ensures,
+		Behaviors:       c.Behaviors,
+		BehaviorClauses: c.BehaviorClauses,
+		Assigns:         c.Assigns,
 	})
 }
 
 func (c *FuncContract) UnmarshalJSON(data []byte) error {
 	type alias struct {
-		FuncName     string           `json:"funcName"`
-		RecvTypeName string           `json:"recvTypeName,omitempty"`
-		Span         Span             `json:"span,omitempty"`
-		Requires     []NamedPredicate `json:"requires,omitempty"`
-		Ensures      []NamedPredicate `json:"ensures,omitempty"`
-		Behaviors    []Behavior       `json:"behaviors,omitempty"`
-		Assigns      LocationSet      `json:"assigns"`
+		FuncName        string           `json:"funcName"`
+		RecvTypeName    string           `json:"recvTypeName,omitempty"`
+		Span            Span             `json:"span,omitempty"`
+		Requires        []NamedPredicate `json:"requires,omitempty"`
+		Ensures         []NamedPredicate `json:"ensures,omitempty"`
+		Behaviors       []Behavior       `json:"behaviors,omitempty"`
+		BehaviorClauses []BehaviorClause `json:"behaviorClauses,omitempty"`
+		Assigns         LocationSet      `json:"assigns"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -577,6 +610,7 @@ func (c *FuncContract) UnmarshalJSON(data []byte) error {
 	c.Requires = a.Requires
 	c.Ensures = a.Ensures
 	c.Behaviors = a.Behaviors
+	c.BehaviorClauses = a.BehaviorClauses
 	c.Assigns = a.Assigns
 	return nil
 }

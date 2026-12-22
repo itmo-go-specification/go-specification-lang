@@ -398,9 +398,11 @@ var demoCases = []struct {
 	{"success/control_flow.go", 0, nil},
 	{"success/statement_contracts.go", 0, nil},
 	{"success/strings.go", 0, nil},
+	{"success/maps.go", 0, nil},
 	{"behaviors/behaviors.go", 2, []string{"45:", "67:"}},
 	{"failure/failures.go", 9, []string{"13:", "36:", "47:", "55:", "61:", "67:", "90:", "106:"}},
 	{"failure/statement_contracts.go", 3, []string{"12:", "13:", "14:"}},
+	{"failure/maps.go", 2, []string{"4:", "14:"}},
 }
 
 // TestWhyMLDemos proves the demo programs when why3 is installed (the

@@ -65,6 +65,7 @@ const (
 	sBool              // bool term
 	sProp              // formula
 	sGo                // value of a Go type (see goTyp)
+	sNil               // nil in map comparisons
 )
 
 type sval struct {
@@ -145,6 +146,8 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 	switch e := e.(type) {
 	case *specir.ExprLiteral:
 		switch e.Kind {
+		case specir.LitNull:
+			return sval{kind: sNil}
 		case specir.LitString:
 			return sval{s: t.stringLit(e.Str), kind: sGo, goTyp: types.Typ[types.String]}
 		case specir.LitBool:
@@ -188,16 +191,21 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		return v
 	case *specir.ExprIndex:
 		base := t.term(e.Base, c)
+		if m := mapType(base.goTyp); m != nil {
+			key := t.mapKey(m, e.Index, c)
+			zero := t.zeroValue(m.Elem(), nil)
+			return sval{s: "(GoMap.get " + base.s + " " + key + " " + zero + ")", kind: sGo, goTyp: m.Elem()}
+		}
 		idx := t.asInt(t.term(e.Index, c), e.Index)
 		if t.isString(base) {
 			return sval{s: "(go_byte_at " + base.s + " " + idx + ")", kind: sInt}
 		}
 		if base.kind != sGo {
-			t.specErr(e, "indexing requires a string or slice")
+			t.specErr(e, "indexing requires a string, map or slice")
 		}
 		elem, ok := sliceElem(base.goTyp)
 		if !ok {
-			t.specErr(e, "indexing requires a string or slice in %s", specir.Format(e))
+			t.specErr(e, "indexing requires a string, map or slice in %s", specir.Format(e))
 		}
 		return sval{s: base.s + "[" + idx + "]", kind: sGo, goTyp: elem}
 	case *specir.ExprSlice:
@@ -261,6 +269,9 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 		}
 		return sval{s: "(" + cnst.Val().ExactString() + ")", kind: sInt}
 	}
+	if e.Name == "nil" {
+		return sval{kind: sNil}
+	}
 	t.specErr(e, "unknown identifier %q (an expression the annotation parser did not understand is also reported this way)", e.Name)
 	return sval{}
 }
@@ -308,6 +319,17 @@ func (t *translator) specBinary(e *specir.ExprBinary, c *specCtx) sval {
 		}
 	case specir.OpEq, specir.OpNeq:
 		l, r := t.term(e.Left, c), t.term(e.Right, c)
+		if l.kind == sNil {
+			l, r = r, l
+		}
+		if r.kind == sNil {
+			t.specMap(l, e)
+			test := "(GoMap.is_nil " + l.s + ")"
+			if e.Op == specir.OpNeq {
+				test = "(not " + test + ")"
+			}
+			return sval{s: test, kind: sProp}
+		}
 		eq, neq := "=", "<>"
 		var ls, rs string
 		switch {
@@ -373,6 +395,15 @@ var specBuiltins = map[string]struct {
 }
 
 func (t *translator) specCall(e *specir.ExprCall, c *specCtx) sval {
+	if e.Name == "has" && t.logicNames[e.Name] == "" {
+		if len(e.Args) != 2 {
+			t.specErr(e, "has expects a map and a key")
+		}
+		base := t.term(e.Args[0], c)
+		m := t.specMap(base, e.Args[0])
+		key := t.mapKey(m, e.Args[1], c)
+		return sval{s: "(GoMap.has " + base.s + " " + key + ")", kind: sProp}
+	}
 	if e.Name == "len" && len(e.Args) == 1 {
 		a := t.term(e.Args[0], c)
 		if a.kind == sGo {
@@ -380,7 +411,7 @@ func (t *translator) specCall(e *specir.ExprCall, c *specCtx) sval {
 				return sval{s: "(" + fn + " " + a.s + ")", kind: sInt}
 			}
 		}
-		t.specErr(e, "len expects a slice or string")
+		t.specErr(e, "len expects a slice, map or string")
 	}
 	args := make([]string, len(e.Args))
 	argVals := make([]sval, len(e.Args))

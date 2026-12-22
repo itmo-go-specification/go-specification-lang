@@ -85,6 +85,7 @@ type translator struct {
 	graph   strings.Builder
 
 	usesSlices   bool
+	usesMaps     bool
 	usesStrings  bool
 	usesChannels bool
 	concurrent   map[*types.Func]bool
@@ -332,6 +333,9 @@ func (t *translator) module() string {
 	}
 	if t.usesStrings {
 		sb.WriteString(stringPrelude)
+	}
+	if t.usesMaps {
+		sb.WriteString(mapPrelude)
 	}
 	sb.WriteString("\n")
 	for _, e := range t.exceptions {

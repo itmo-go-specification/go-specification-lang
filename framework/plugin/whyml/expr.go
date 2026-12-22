@@ -90,6 +90,14 @@ func (t *translator) typeOf(e ast.Expr) types.Type {
 	return t.info.Types[e].Type
 }
 
+// An untyped nil takes its map type from the destination.
+func (t *translator) exprAs(e ast.Expr, typ types.Type) pexpr {
+	if t.info.Types[e].IsNil() && mapType(typ) != nil {
+		return pexpr{s: t.zeroValue(typ, e)}
+	}
+	return t.expr(e)
+}
+
 func (t *translator) expr(e ast.Expr) pexpr {
 	tv := t.info.Types[e]
 	if tv.Value != nil {
@@ -188,6 +196,16 @@ func (t *translator) arithOp(op token.Token, x, y pexpr, at ast.Node) pexpr {
 }
 
 func (t *translator) comparison(op token.Token, x, y ast.Expr, at ast.Node) pexpr {
+	if t.info.Types[x].IsNil() {
+		x, y = y, x
+	}
+	if mapType(t.typeOf(x)) != nil && t.info.Types[y].IsNil() {
+		test := t.apply("GoMap.is_nil", "", t.expr(x))
+		if op == token.NEQ {
+			test.s = "(not " + test.s + ")"
+		}
+		return test
+	}
 	xt := t.typeOf(x)
 	l, r := t.expr(x), t.expr(y)
 	if isBool(xt) {
@@ -239,6 +257,10 @@ func (t *translator) unary(e *ast.UnaryExpr) pexpr {
 }
 
 func (t *translator) index(e *ast.IndexExpr) pexpr {
+	if mapType(t.typeOf(e.X)) != nil {
+		_, commaOK := t.typeOf(e).(*types.Tuple)
+		return t.mapRead(e, t.expr(e.X), t.expr(e.Index), commaOK)
+	}
 	if isString(t.typeOf(e.X)) {
 		return t.apply("go_byte_at", t.loc(e), t.expr(e.X), t.expr(e.Index))
 	}
@@ -303,8 +325,13 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 		}
 	}
 	var args []pexpr
-	for _, a := range e.Args {
-		args = append(args, t.expr(a))
+	sig := callee.Type().(*types.Signature)
+	for i, a := range e.Args {
+		if t.info.Types[a].IsNil() && i < sig.Params().Len() {
+			args = append(args, t.exprAs(a, sig.Params().At(i).Type()))
+		} else {
+			args = append(args, t.expr(a))
+		}
 	}
 	if len(args) == 0 {
 		args = []pexpr{{s: "()"}}
@@ -321,6 +348,9 @@ func (t *translator) conversion(e *ast.CallExpr) pexpr {
 		t.unsupported(e, "malformed conversion")
 	}
 	to, from := t.typeOf(e), t.typeOf(e.Args[0])
+	if mapType(to) != nil {
+		return t.exprAs(e.Args[0], to)
+	}
 	if isBool(to) && isBool(from) ||
 		isInteger(to) && isInteger(from) ||
 		isString(to) && isString(from) {
@@ -340,23 +370,40 @@ func (t *translator) builtin(name string, e *ast.CallExpr) pexpr {
 		}
 		return t.apply(fn, "", t.expr(e.Args[0]))
 	case "make":
+		if mapType(t.typeOf(e)) != nil {
+			hint := pexpr{s: "0"}
+			if len(e.Args) == 2 {
+				hint = t.expr(e.Args[1])
+			}
+			return t.mapCreate(t.typeOf(e), e, false, hint)
+		}
 		elem, ok := sliceElem(t.typeOf(e))
 		if !ok || len(e.Args) < 2 {
-			t.unsupported(e, "make is only supported for slices with a length")
+			t.unsupported(e, "make is only supported for maps and slices with a length")
 		}
 		if len(e.Args) > 2 {
 			t.warn(e, "slice capacity is not modelled")
 		}
 		zero := pexpr{s: t.zeroValue(elem, e)}
 		return t.apply("Array.make", t.loc(e), t.expr(e.Args[1]), zero)
+	case "delete":
+		return t.apply("GoMap.remove", t.loc(e), t.expr(e.Args[0]), t.expr(e.Args[1]))
+	case "clear":
+		if mapType(t.typeOf(e.Args[0])) == nil {
+			t.unsupported(e, "clear is only supported for maps")
+		}
+		return t.apply("GoMap.clear", t.loc(e), t.expr(e.Args[0]))
 	default:
 		t.unsupported(e, "built-in function %s is not supported", name)
 	}
 	return pexpr{}
 }
 
-// compositeLit translates a slice literal []T{e1, ..., en}.
+// compositeLit translates map and slice literals.
 func (t *translator) compositeLit(e *ast.CompositeLit) pexpr {
+	if mapType(t.typeOf(e)) != nil {
+		return t.mapLiteral(e)
+	}
 	elem, ok := sliceElem(t.typeOf(e))
 	if !ok {
 		t.unsupported(e, "composite literals of type %s are not supported", t.typeOf(e))
@@ -377,8 +424,8 @@ func (t *translator) compositeLit(e *ast.CompositeLit) pexpr {
 
 // checkOrder warns about expressions whose result depends on the evaluation
 // order that Go leaves unspecified: the order of variable reads relative to
-// function calls. Here: a slice element read next to a call that receives the
-// same slice (and may modify it), e.g. `a[0] + f(a)`.
+// function calls. A call receiving a slice or map can modify an element read
+// in the same expression, e.g. `a[0] + f(a)`.
 func (t *translator) checkOrder(exprs ...ast.Expr) {
 	passed := map[types.Object]ast.Node{}
 	var callArgs []ast.Node
@@ -390,7 +437,7 @@ func (t *translator) checkOrder(exprs ...ast.Expr) {
 			}
 			for _, a := range call.Args {
 				if id, ok := ast.Unparen(a).(*ast.Ident); ok {
-					if _, isSlice := sliceElem(t.typeOf(id)); isSlice {
+					if _, isSlice := sliceElem(t.typeOf(id)); isSlice || mapType(t.typeOf(id)) != nil {
 						passed[t.info.Uses[id]] = call
 					}
 				}

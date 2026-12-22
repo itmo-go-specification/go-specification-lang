@@ -11,5 +11,5 @@ func StoredZero() bool {
 // A read on a nil map is safe, but a write panics.
 func NilWrite() {
 	var m map[int]int
-	m[1]++
+	m[1]++ //nolint:staticcheck // SA5000 Demonstrates the proof obligation for a write to a nil map.
 }

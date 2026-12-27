@@ -88,6 +88,10 @@ func (t *translator) whyType(typ types.Type, at ast.Node) string {
 
 // zeroValue is the WhyML expression for the zero value of a Go type.
 func (t *translator) zeroValue(typ types.Type, at ast.Node) string {
+	if isInterface(typ) {
+		t.boxed = true
+		return "BoxNil"
+	}
 	if isInteger(typ) {
 		return "0"
 	}

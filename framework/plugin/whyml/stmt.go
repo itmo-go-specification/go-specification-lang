@@ -176,14 +176,14 @@ func (t *translator) define(lhs []ast.Expr, rhs []ast.Expr) []string {
 	var out []string
 	var values []string
 	if len(rhs) == 1 && len(lhs) > 1 {
-		values = t.destructure(rhs[0], len(lhs), &out)
+		values = t.destructureAssignment(rhs[0], lhs, &out)
 	} else {
-		for _, r := range rhs {
-			values = append(values, t.expr(r).s)
+		for i, r := range rhs {
+			values = append(values, t.box(t.destination(lhs[i]), r).s)
 		}
 		if len(values) > 1 {
 			for i, v := range values {
-				if !isAtomic(v) {
+				if !isAtomic(v) || isInterface(t.destination(lhs[i])) {
 					tmp := t.tmp("r")
 					out = append(out, fmt.Sprintf("let %s = %s in", tmp, v))
 					values[i] = tmp
@@ -212,6 +212,21 @@ func (t *translator) destructure(call ast.Expr, n int, out *[]string) []string {
 	*out = append(*out, fmt.Sprintf("let (%s) = %s in", strings.Join(tmps, ", "), t.expr(call).s))
 	return tmps
 }
+func (t *translator) destructureAssignment(call ast.Expr, lhs []ast.Expr, out *[]string) []string {
+	tmps := t.destructure(call, len(lhs), out)
+	for i, l := range lhs {
+		if isInterface(t.destination(l)) {
+			typ := t.typeOf(call).(*types.Tuple).At(i).Type()
+			tag := t.tag(typ)
+			if tag == "" {
+				t.unsupported(call, "unsupported interface assignment from %s", typ)
+			}
+			t.boxed = true
+			tmps[i] = "(" + tag + " " + tmps[i] + ")"
+		}
+	}
+	return tmps
+}
 
 // assign translates `=`. Go assignments have two phases: the index operands
 // on the left and the expressions on the right are evaluated first (in the
@@ -219,7 +234,7 @@ func (t *translator) destructure(call ast.Expr, n int, out *[]string) []string {
 func (t *translator) assign(s *ast.AssignStmt) []string {
 	t.checkOrder(append(append([]ast.Expr{}, s.Lhs...), s.Rhs...)...)
 	if len(s.Lhs) == 1 && len(s.Rhs) == 1 {
-		return []string{t.store(s.Lhs[0], t.expr(s.Rhs[0]), nil)}
+		return []string{t.store(s.Lhs[0], t.box(t.destination(s.Lhs[0]), s.Rhs[0]), nil)}
 	}
 	if line, ok := t.swap(s); ok {
 		return []string{line}
@@ -236,11 +251,11 @@ func (t *translator) assign(s *ast.AssignStmt) []string {
 	}
 	var values []string
 	if len(s.Rhs) == 1 {
-		values = t.destructure(s.Rhs[0], len(s.Lhs), &out)
+		values = t.destructureAssignment(s.Rhs[0], s.Lhs, &out)
 	} else {
-		for _, r := range s.Rhs {
+		for i, r := range s.Rhs {
 			tmp := t.tmp("r")
-			out = append(out, fmt.Sprintf("let %s = %s in", tmp, t.expr(r).s))
+			out = append(out, fmt.Sprintf("let %s = %s in", tmp, t.box(t.destination(s.Lhs[i]), r).s))
 			values = append(values, tmp)
 		}
 	}

@@ -84,6 +84,8 @@ type translator struct {
 	entries []string
 	graph   strings.Builder
 
+	variants     []variant
+	boxed        bool
 	usesSlices   bool
 	usesStrings  bool
 	usesChannels bool
@@ -274,6 +276,7 @@ type funcDecl struct {
 }
 
 func (t *translator) module() string {
+	t.collectVariants()
 	var funcs []*funcDecl
 	for _, d := range t.astData.File.Decls {
 		fd, ok := d.(*ast.FuncDecl)
@@ -284,14 +287,24 @@ func (t *translator) module() string {
 		if obj == nil {
 			continue
 		}
+		base := lident(fd.Name.Name)
 		if fd.Recv != nil {
 			if t.opts.Entry != "" {
 				continue
 			}
-			t.diags = append(t.diags, Diagnostic{Pos: t.fset.Position(fd.Pos()), Message: "methods are not supported; skipped " + fd.Name.Name})
-			continue
+			sig := obj.Type().(*types.Signature)
+			recv := sig.Recv().Type()
+			valid := t.tag(recv) != "" && sig.Results().Len() == 1 && types.Identical(sig.Results().At(0).Type(), types.Typ[types.Int]) && !hasCommunication(fd.Body)
+			for p := range sig.Params().Variables() {
+				valid = valid && types.Identical(p.Type(), types.Typ[types.Int])
+			}
+			if !valid {
+				t.diags = append(t.diags, Diagnostic{Pos: t.fset.Position(fd.Pos()), Message: "unsupported method " + fd.Name.Name})
+				continue
+			}
+			base = lident(types.ExprString(fd.Recv.List[0].Type)) + "_" + base
 		}
-		f := &funcDecl{decl: fd, obj: obj, name: t.freshGlobal(lident(fd.Name.Name))}
+		f := &funcDecl{decl: fd, obj: obj, name: t.freshGlobal(base)}
 		t.funcNames[obj] = f.name
 		funcs = append(funcs, f)
 	}
@@ -334,6 +347,13 @@ func (t *translator) module() string {
 		sb.WriteString(stringPrelude)
 	}
 	sb.WriteString("\n")
+	if t.boxed {
+		sb.WriteString("  type go_interface = BoxNil")
+		for _, v := range t.variants {
+			fmt.Fprintf(&sb, " | %s int", v.tag)
+		}
+		sb.WriteString("\n")
+	}
 	for _, e := range t.exceptions {
 		fmt.Fprintf(&sb, "  exception %s\n", e)
 	}
@@ -379,6 +399,11 @@ func (t *translator) callGroups(funcs []*funcDecl) [][]*funcDecl {
 	for _, f := range funcs {
 		ast.Inspect(f.decl.Body, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
+				for _, m := range t.methodTargets(call) {
+					if g := byObj[m]; g != nil {
+						callees[f] = append(callees[f], g)
+					}
+				}
 				if g := byObj[t.calledFunc(call)]; g != nil {
 					callees[f] = append(callees[f], g)
 				}
@@ -447,6 +472,14 @@ func (t *translator) divergingFuncs(funcs []*funcDecl, groups [][]*funcDecl) map
 						div[f.obj] = true
 					}
 				case *ast.CallExpr:
+					for _, m := range t.methodTargets(n) {
+						if div[m] {
+							div[f.obj] = true
+						}
+						if m == f.obj {
+							recursive = true
+						}
+					}
 					if callee := t.calledFunc(n); callee != nil {
 						if callee == f.obj {
 							recursive = true
@@ -492,6 +525,10 @@ func (t *translator) funcGroup(group []*funcDecl, diverging map[*types.Func]bool
 	var sb strings.Builder
 	first := true
 	for _, f := range group {
+		if f.decl.Recv != nil && diverging[f.obj] {
+			t.diags = append(t.diags, Diagnostic{Pos: t.fset.Position(f.decl.Pos()), Message: "method termination required"})
+			continue
+		}
 		text := t.function(f, diverging[f.obj])
 		if strings.Contains(text, kwPlaceholder) {
 			kw := "let"

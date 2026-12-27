@@ -206,8 +206,22 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
 	var binders []string
+	if sig.Recv() != nil {
+		id := ast.NewIdent("_")
+		if names := f.decl.Recv.List[0].Names; len(names) > 0 {
+			id = names[0]
+		}
+		params = append([]*ast.Ident{id}, params...)
+	}
 	for i, id := range params {
-		pv := sig.Params().At(i)
+		var pv *types.Var
+		if sig.Recv() == nil {
+			pv = sig.Params().At(i)
+		} else if i == 0 {
+			pv = sig.Recv()
+		} else {
+			pv = sig.Params().At(i - 1)
+		}
 		v := t.declare(id, pv)
 		binder := v.name + ": " + t.whyType(pv.Type(), id)
 		binders = append(binders, binder)

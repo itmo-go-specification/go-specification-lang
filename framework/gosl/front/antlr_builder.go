@@ -67,6 +67,12 @@ func buildSpecModuleACSL_ANTLR(spec *specir.SpecModule, blocks []RawSpecBlock) (
 		if parseErrors.err != nil {
 			return nil, fmt.Errorf("parse ACSL block %d in %s: %w", i+1, block.Start.File, parseErrors.err)
 		}
+		if block.InInterface && !block.InFunction {
+			comment := tree.(*acsl.Acsl_commentContext).Acsl_comment_contract()
+			if comment == nil || !isInterfaceContract(comment.Function_contract()) {
+				return nil, fmt.Errorf("%s:%d: only requires and ensures are supported on interface methods", block.Start.File, block.Start.Line)
+			}
+		}
 
 		builder := newACSLBuilder(spec, block)
 		if err := builder.BuildFromAcslComment(tree); err != nil {

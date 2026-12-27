@@ -93,11 +93,12 @@ type translator struct {
 	workers      map[*types.Func]*funcDecl
 	expanded     map[*types.Func]bool
 
-	diags      []Diagnostic
-	exceptions []string
-	goals      []string
-	funcNames  map[*types.Func]string
-	globalUsed map[string]bool
+	diags              []Diagnostic
+	exceptions         []string
+	goals              []string
+	funcNames          map[*types.Func]string
+	inheritedContracts map[*types.Func][]interfaceContract
+	globalUsed         map[string]bool
 
 	logicNames map[string]string // ACSL logic declaration -> WhyML name
 
@@ -294,10 +295,7 @@ func (t *translator) module() string {
 			}
 			sig := obj.Type().(*types.Signature)
 			recv := sig.Recv().Type()
-			valid := t.tag(recv) != "" && sig.Results().Len() == 1 && types.Identical(sig.Results().At(0).Type(), types.Typ[types.Int]) && !hasCommunication(fd.Body)
-			for p := range sig.Params().Variables() {
-				valid = valid && types.Identical(p.Type(), types.Typ[types.Int])
-			}
+			valid := t.tag(recv) != "" && supportedInterfaceSignature(sig) && !hasCommunication(fd.Body)
 			if !valid {
 				t.diags = append(t.diags, Diagnostic{Pos: t.fset.Position(fd.Pos()), Message: "unsupported method " + fd.Name.Name})
 				continue
@@ -310,6 +308,7 @@ func (t *translator) module() string {
 	}
 
 	logic := t.logicDecls()
+	t.collectInterfaceContracts()
 
 	roots := t.protocolEntries(funcs)
 	groups := t.callGroups(roots)

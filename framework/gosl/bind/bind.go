@@ -13,8 +13,31 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 	var nodes []ast.Node
 
 	astData.Spec = spec
+	astData.InterfaceContracts = make(map[*ast.Field][]*specir.FuncContract)
+
+	methods := make(map[*ast.Field]*ast.InterfaceType)
+	var interfaces []*ast.InterfaceType
+	for _, decl := range astData.File.Decls {
+		group, ok := decl.(*ast.GenDecl)
+		if !ok || group.Tok != token.TYPE {
+			continue
+		}
+		for _, raw := range group.Specs {
+			ts := raw.(*ast.TypeSpec)
+			if iface, ok := ts.Type.(*ast.InterfaceType); ok && ts.TypeParams == nil {
+				for _, field := range iface.Methods.List {
+					if _, ok := field.Type.(*ast.FuncType); ok {
+						methods[field] = iface
+					}
+				}
+			}
+		}
+	}
 
 	ast.Inspect(astData.File, func(n ast.Node) bool {
+		if iface, ok := n.(*ast.InterfaceType); ok {
+			interfaces = append(interfaces, iface)
+		}
 		if n != nil {
 			nodes = append(nodes, n)
 		}
@@ -34,19 +57,43 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		return iPosition.Offset < jPosition.Offset
 	})
 
-	// match function contracts
+	// Match contracts to function declarations or explicit interface methods.
+bindContracts:
 	for _, specSection := range spec.FuncContracts {
+		var owner *ast.InterfaceType
+		for _, iface := range interfaces {
+			if astData.FileSet.Position(iface.Pos()).Offset < specSection.Span.Start &&
+				specSection.Span.End < astData.FileSet.Position(iface.End()).Offset {
+				owner = iface
+			}
+		}
 		nearestNode, _ := sort.Find(len(nodes), func(i int) int {
 			iPosition := astData.FileSet.Position(nodes[i].Pos())
 			return specSection.EndPos.Offset - iPosition.Offset
 		})
 
+		if owner != nil {
+			for nearestNode < len(nodes) {
+				switch node := nodes[nearestNode].(type) {
+				case *ast.Comment, *ast.CommentGroup:
+					nearestNode++
+					continue
+				case *ast.Field:
+					if methods[node] == owner {
+						astData.InterfaceContracts[node] = append(astData.InterfaceContracts[node], specSection)
+						continue bindContracts
+					}
+				}
+				break
+			}
+			return nil, fmt.Errorf("matched node for spec at %s:%d is not a function or a declared interface method", specSection.StartPos.File, specSection.StartPos.Line)
+		}
 		if nearestNode == len(nodes) {
 			return nil, fmt.Errorf("not matched node for spec at %s:%d", specSection.StartPos.File, specSection.StartPos.Line)
 		}
 
-		if funcDecl, ok := nodes[nearestNode].(*ast.FuncDecl); ok {
-			astData.GetNodeInfo(funcDecl).FuncContract = specSection
+		if node, ok := nodes[nearestNode].(*ast.FuncDecl); ok {
+			astData.GetNodeInfo(node).FuncContract = specSection
 		} else {
 			return nil, fmt.Errorf("matched node for spec at %s:%d is not a function", specSection.StartPos.File, specSection.StartPos.Line)
 		}

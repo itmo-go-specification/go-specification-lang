@@ -206,6 +206,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	// In contracts, parameters denote the values passed by the caller.
 	entryScope := &scope{names: map[string]*varInfo{}}
 	var binders []string
+	var entryParams []*varInfo
 	if sig.Recv() != nil {
 		id := ast.NewIdent("_")
 		if names := f.decl.Recv.List[0].Names; len(names) > 0 {
@@ -226,7 +227,11 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 		binder := v.name + ": " + t.whyType(pv.Type(), id)
 		binders = append(binders, binder)
 		fmt.Fprintf(&header, " (%s)", binder)
-		entryScope.names[id.Name] = &varInfo{name: v.name, typ: v.typ}
+		entry := &varInfo{name: v.name, typ: v.typ}
+		entryScope.names[id.Name] = entry
+		if sig.Recv() == nil || i > 0 {
+			entryParams = append(entryParams, entry)
+		}
 		if v.mutable {
 			// Go parameters are mutable local variables.
 			v.entry = v.name
@@ -276,6 +281,9 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	}
 
 	var contract, goals []string
+	for _, inherited := range t.inheritedContracts[f.obj] {
+		contract = append(contract, t.interfaceClauses(inherited, entryParams, fs.resultNames[0])...)
+	}
 	if info := t.astData.TryGetNodeInfo(f.decl); info != nil && info.FuncContract != nil {
 		fc := info.FuncContract
 		pre := &specCtx{scope: entryScope}

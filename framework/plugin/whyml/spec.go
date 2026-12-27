@@ -15,14 +15,15 @@ import (
 // ACSL. Go integer values are translated to int as well.
 
 type specCtx struct {
-	scope    *scope
-	bound    *boundScope
-	results  []string     // names of \result, \result_1, ...
-	resTypes []types.Type // their Go types
-	post     bool         // \result and \old are allowed
-	loop     bool         // \old (function entry) is allowed
-	inOld    bool         // inside \old(...)
-	oldLabel string       // entry of an annotated statement
+	scope      *scope
+	bound      *boundScope
+	results    []string     // names of \result, \result_1, ...
+	resTypes   []types.Type // their Go types
+	post       bool         // \result and \old are allowed
+	loop       bool         // \old (function entry) is allowed
+	inOld      bool         // inside \old(...)
+	oldLabel   string       // entry of an annotated statement
+	entryScope *scope       // interface postconditions have no result at entry
 }
 
 type boundScope struct {
@@ -169,6 +170,9 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		if c.inOld && c.oldLabel != "" {
 			t.specErr(e, `\result has no value at statement entry`)
 		}
+		if c.inOld && c.entryScope != nil {
+			t.specErr(e, `\result has no value at method entry`)
+		}
 		if e.Index >= len(c.results) {
 			t.specErr(e, `\result_%d does not exist`, e.Index)
 		}
@@ -247,6 +251,8 @@ func (t *translator) specVar(e *specir.ExprVar, c *specCtx) sval {
 		name := v.name
 		if c.inOld && c.oldLabel == "" {
 			switch {
+			case c.entryScope != nil && c.entryScope.lookup(e.Name) != v:
+				t.specErr(e, `\old(%s): result has no value at method entry`, e.Name)
 			case v.entry != "":
 				name = v.entry // value passed by the caller
 			case v.mutable:

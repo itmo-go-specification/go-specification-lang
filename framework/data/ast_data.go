@@ -21,11 +21,12 @@ func NewAdditionalInfo() *AdditionalInfo {
 }
 
 type ASTData struct {
-	Source   string
-	File     *ast.File
-	FileSet  *token.FileSet
-	NodeInfo map[ast.Node]*AdditionalInfo // go ast -> Spec bindings
-	Spec     *specir.SpecModule           // all gosl context
+	Source             string
+	File               *ast.File
+	FileSet            *token.FileSet
+	NodeInfo           map[ast.Node]*AdditionalInfo          // go ast -> Spec bindings
+	Spec               *specir.SpecModule                    // all gosl context
+	InterfaceContracts map[*ast.Field][]*specir.FuncContract // explicit interface method signatures
 }
 
 func NewASTData(file *ast.File, fset *token.FileSet, source string) *ASTData {

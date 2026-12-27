@@ -655,6 +655,10 @@ func (b *ACSLBuilder) VisitAt_term(ctx *acsl.At_termContext) interface{} {
 	}
 }
 
+func (b *ACSLBuilder) VisitExit_status_term(ctx *acsl.Exit_status_termContext) interface{} {
+	return &specir.ExprExitStatus{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}}
+}
+
 func (b *ACSLBuilder) VisitResult_term(ctx *acsl.Result_termContext) interface{} {
 	log.Debug("VisitResult_term text:", ctx.GetText())
 	return &specir.ExprResult{BaseExpr: specir.BaseExpr{Span: b.blockSpan(ctx)}, Index: 0}

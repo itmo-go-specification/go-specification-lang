@@ -242,6 +242,8 @@ func marshalExpr(e Expr) (*exprJSON, error) {
 			return nil, err
 		}
 		return &exprJSON{Kind: "subset", Span: t.GetSpan(), Left: left, Right: right}, nil
+	case *ExprExitStatus:
+		return &exprJSON{Kind: "exit_status", Span: t.GetSpan()}, nil
 	case *ExprResult:
 		return &exprJSON{
 			Kind:        "result",
@@ -439,6 +441,8 @@ func unmarshalExpr(j *exprJSON) (Expr, error) {
 			return nil, err
 		}
 		return &ExprSetSubset{BaseExpr: BaseExpr{Span: j.Span}, Left: left, Right: right}, nil
+	case "exit_status":
+		return &ExprExitStatus{BaseExpr: BaseExpr{Span: j.Span}}, nil
 	case "result":
 		return &ExprResult{
 			BaseExpr: BaseExpr{Span: j.Span},
@@ -565,7 +569,7 @@ func (d *LogicDecl) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// FuncContract includes Expr through Requires/Ensures (NamedPredicate already handled).
+// NamedPredicate handles the expressions in contract clauses.
 func (c FuncContract) MarshalJSON() ([]byte, error) {
 	type alias struct {
 		FuncName        string           `json:"funcName"`
@@ -573,6 +577,7 @@ func (c FuncContract) MarshalJSON() ([]byte, error) {
 		Span            Span             `json:"span,omitempty"`
 		Requires        []NamedPredicate `json:"requires,omitempty"`
 		Ensures         []NamedPredicate `json:"ensures,omitempty"`
+		Exits           []NamedPredicate `json:"exits,omitempty"`
 		Behaviors       []Behavior       `json:"behaviors,omitempty"`
 		BehaviorClauses []BehaviorClause `json:"behaviorClauses,omitempty"`
 		Assigns         LocationSet      `json:"assigns"`
@@ -583,6 +588,7 @@ func (c FuncContract) MarshalJSON() ([]byte, error) {
 		Span:            c.Span,
 		Requires:        c.Requires,
 		Ensures:         c.Ensures,
+		Exits:           c.Exits,
 		Behaviors:       c.Behaviors,
 		BehaviorClauses: c.BehaviorClauses,
 		Assigns:         c.Assigns,
@@ -596,6 +602,7 @@ func (c *FuncContract) UnmarshalJSON(data []byte) error {
 		Span            Span             `json:"span,omitempty"`
 		Requires        []NamedPredicate `json:"requires,omitempty"`
 		Ensures         []NamedPredicate `json:"ensures,omitempty"`
+		Exits           []NamedPredicate `json:"exits,omitempty"`
 		Behaviors       []Behavior       `json:"behaviors,omitempty"`
 		BehaviorClauses []BehaviorClause `json:"behaviorClauses,omitempty"`
 		Assigns         LocationSet      `json:"assigns"`
@@ -609,6 +616,7 @@ func (c *FuncContract) UnmarshalJSON(data []byte) error {
 	c.Span = a.Span
 	c.Requires = a.Requires
 	c.Ensures = a.Ensures
+	c.Exits = a.Exits
 	c.Behaviors = a.Behaviors
 	c.BehaviorClauses = a.BehaviorClauses
 	c.Assigns = a.Assigns

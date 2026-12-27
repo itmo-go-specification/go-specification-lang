@@ -51,6 +51,10 @@ func (b *ACSLBuilder) statementClauses(c *specir.StatementClauses, requires []ac
 			*dest = append(*dest, np)
 			continue
 		}
+		if abrupt := clause.Simple_clause().Abrupt_clause(); abrupt != nil {
+			c.Exits = append(c.Exits, b.exitClause(abrupt.Exits_clause()))
+			continue
+		}
 		if ensures := clause.Simple_clause().Ensures_clause(); ensures != nil {
 			c.Ensures = append(c.Ensures, b.Visit(ensures).(specir.NamedPredicate))
 			continue

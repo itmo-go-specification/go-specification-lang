@@ -199,17 +199,7 @@ func f(n int) int {
 }
 
 func TestStatementContractProofs(t *testing.T) {
-	if _, err := exec.LookPath("why3"); err != nil {
-		t.Skip("why3 not installed")
-	}
-	if _, err := exec.LookPath("z3"); err != nil {
-		t.Skip("z3 not installed")
-	}
-	configured, err := exec.Command("why3", "config", "list-provers").Output()
-	if err != nil || !strings.Contains(strings.ToLower(string(configured)), "z3") {
-		t.Skip("z3 not configured in Why3")
-	}
-	got, diags := translateSource(t, `package p
+	const src = `package p
 func validBreak() {
     for { /*@ breaks \true; */ break }
 }
@@ -249,7 +239,30 @@ func validUnusedExit(x int) int {
     /*@ breaks \false; continues \false; returns \result == 42; ensures x == \old(x)+1; */ x++
     return 0
 }
-`)
+`
+	want := map[string]bool{
+		"validBreak'vc": true, "internalBreak'vc": true,
+		"validContinue'vc": true, "validReturn'vc": true,
+		"invalidBreak'vc": false, "invalidContinue'vc": false, "invalidReturn'vc": false,
+		"invalidCapture'vc": false, "invalidSwitch'vc": false, "invalidNormal'vc": false,
+		"validUnusedExit'vc": true,
+	}
+	checkContractProofs(t, src, want)
+}
+
+func checkContractProofs(t *testing.T, src string, want map[string]bool) {
+	t.Helper()
+	if _, err := exec.LookPath("why3"); err != nil {
+		t.Skip("why3 not installed")
+	}
+	if _, err := exec.LookPath("z3"); err != nil {
+		t.Skip("z3 not installed")
+	}
+	configured, err := exec.Command("why3", "config", "list-provers").Output()
+	if err != nil || !strings.Contains(strings.ToLower(string(configured)), "z3") {
+		t.Skip("z3 not configured in Why3")
+	}
+	got, diags := translateSource(t, src)
 	if len(diags) != 0 {
 		t.Fatalf("unexpected diagnostics: %+v", diags)
 	}
@@ -264,13 +277,6 @@ func validUnusedExit(x int) int {
 	if err != nil {
 		t.Fatalf("proof failed: %v\n%s", err, got)
 	}
-	want := map[string]bool{
-		"validBreak'vc": true, "internalBreak'vc": true,
-		"validContinue'vc": true, "validReturn'vc": true,
-		"invalidBreak'vc": false, "invalidContinue'vc": false, "invalidReturn'vc": false,
-		"invalidCapture'vc": false, "invalidSwitch'vc": false, "invalidNormal'vc": false,
-		"validUnusedExit'vc": true,
-	}
 	for _, goal := range goals {
 		name := goal.Goal
 		answer := goal.Answers["z3"]
@@ -284,7 +290,7 @@ func validUnusedExit(x int) int {
 				t.Errorf("expected satisfiable negation of %s, got %s", name, answer)
 			}
 		}
-		t.Logf("%s: %s", name, answer)
+		t.Logf("%s: %s (%.6fs)", name, answer, goal.Times["z3"])
 		delete(want, name)
 	}
 	if len(want) != 0 {

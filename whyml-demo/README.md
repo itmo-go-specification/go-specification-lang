@@ -165,8 +165,8 @@ hypothesis of `overlap_disjoint_2`.
 
 ### Statement contracts
 
-Statement contracts support abrupt exits through `breaks`, `continues` and
-`returns`. Each predicate is checked when the corresponding control transfer
+Statement contracts support abrupt exits through `breaks`, `continues`,
+`returns` and `exits`. Each predicate is checked when the corresponding control transfer
 leaves the annotated statement.
 
 In [FirstPositive](success/statement_contracts.go), the loop scans a slice
@@ -195,6 +195,47 @@ Statement contracts also support `requires`, `ensures` and named behaviors
 whose `assumes` predicates are evaluated at statement entry. Behavior selectors
 (`for`), completeness and disjointness clauses, and other statement contract
 clauses are currently unsupported.
+
+### Завершение процесса через `os.Exit`
+
+В последовательном коде `exits P;` требует истинности `P`, если функция
+или аннотированный оператор завершает процесс через `os.Exit`. Условие
+действует и при выходе из вызванной функции. При обычном возврате проверяется
+`ensures` функции, при выходе из оператора по `return` — его `returns`.
+
+```go
+package example
+
+import "os"
+
+/*@ ensures n >= 0 && \result == n;
+    exits invalid: n < 0 && \exit_status == 2; */
+func NonNegative(n int) int {
+    if n < 0 {
+        os.Exit(2)
+    }
+    return n
+}
+```
+
+- `\exit_status` обозначает целочисленный аргумент `os.Exit`, включая ноль.
+  Он доступен только в `exits`. В этом условии нельзя использовать
+  `\result` или `\old(\exit_status)`.
+- Несколько условий действуют одновременно. В `behavior` условие `assumes`
+  вычисляется на входе в функцию или оператор. К этому же моменту относится
+  `\old`. Клауза `exits \false;` запрещает выход через `os.Exit`.
+- Плагин передаёт код исключением WhyML `GoExit int`. Клауза функции
+  становится `raises`, а при выходе из оператора проверяются его условия
+  и исключение передаётся дальше. Без `exits` вызывающий код не получает
+  гарантий о значении статуса. Если вызовов с таким эффектом нет, плагин
+  проверяет корректность выражения, а отдельной цели для выхода нет.
+- Это расширение последовательной трансляции. Оно не моделирует завершение
+  других горутин, переполнение Go или преобразование статуса операционной
+  системой. Для `panic` остаётся требование недостижимости.
+
+Из каталога `framework` запустите
+`go test -count=1 -v ./gosl/... ./plugin/whyml -run '^TestExit'`.
+Для доказательств нужны Why3 и настроенный Z3. См. [отчёт о проверке](../framework/plugin/whyml/reports/verification-report.md).
 
 ## Go vs WhyML semantics
 

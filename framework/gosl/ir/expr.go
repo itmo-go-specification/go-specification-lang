@@ -206,6 +206,11 @@ type ExprResult struct {
 
 func (*ExprResult) exprNode() {}
 
+// ExprExitStatus denotes the integer argument of os.Exit in an exits clause.
+type ExprExitStatus struct{ BaseExpr }
+
+func (*ExprExitStatus) exprNode() {}
+
 // ExprOld — \old(expr)
 // term ::= \old ( term )
 // pred ::= \old ( pred )

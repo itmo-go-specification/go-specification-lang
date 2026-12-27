@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"gpma/framework/data"
 	specir "gpma/framework/gosl/ir"
+	"slices"
 	"sort"
 )
 
@@ -15,6 +16,9 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 	astData.Spec = spec
 
 	ast.Inspect(astData.File, func(n ast.Node) bool {
+		if _, ok := n.(*ast.CommentGroup); ok {
+			return false // consecutive //@ clauses share the following declaration
+		}
 		if n != nil {
 			nodes = append(nodes, n)
 		}
@@ -46,7 +50,22 @@ func Bind(astData *data.ASTData, spec *specir.SpecModule) (*data.ASTData, error)
 		}
 
 		if funcDecl, ok := nodes[nearestNode].(*ast.FuncDecl); ok {
-			astData.GetNodeInfo(funcDecl).FuncContract = specSection
+			info := astData.GetNodeInfo(funcDecl)
+			if prev := info.FuncContract; prev != nil {
+				// Keep all clauses without mutating the parsed source blocks.
+				merged := *prev
+				merged.EndPos, merged.Span.End = specSection.EndPos, specSection.Span.End
+				merged.Requires = slices.Concat(prev.Requires, specSection.Requires)
+				merged.Ensures = slices.Concat(prev.Ensures, specSection.Ensures)
+				merged.Exits = slices.Concat(prev.Exits, specSection.Exits)
+				merged.Behaviors = slices.Concat(prev.Behaviors, specSection.Behaviors)
+				merged.BehaviorClauses = slices.Concat(prev.BehaviorClauses, specSection.BehaviorClauses)
+				if specSection.Assigns.Specified {
+					merged.Assigns = specSection.Assigns
+				}
+				specSection = &merged
+			}
+			info.FuncContract = specSection
 		} else {
 			return nil, fmt.Errorf("matched node for spec at %s:%d is not a function", specSection.StartPos.File, specSection.StartPos.Line)
 		}

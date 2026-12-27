@@ -383,8 +383,12 @@ func (t *translator) exprStmt(s *ast.ExprStmt) []string {
 	}
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if b, ok := t.info.Uses[id].(*types.Builtin); ok && b.Name() == "panic" {
-			// A panic must be unreachable.
-			return []string{"(" + t.loc(s) + " [@expl:unreachable panic] absurd);"}
+			// A panic must be unreachable, but its argument may exit first.
+			var out []string
+			if t.effects[t.fn.decl.obj].exits && !t.pure(call.Args[0]) {
+				out = append(out, "let _ = "+t.expr(call.Args[0]).s+" in")
+			}
+			return append(out, "("+t.loc(s)+" [@expl:unreachable panic] absurd);")
 		}
 	}
 	t.checkOrder(call)

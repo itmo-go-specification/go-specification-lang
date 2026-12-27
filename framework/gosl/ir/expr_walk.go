@@ -49,7 +49,7 @@ func Walk(expr Expr, visitor Visitor) {
 		Walk(e.Inner, visitor)
 	case *ExprQuantifier:
 		Walk(e.Body, visitor)
-	case *ExprResult:
+	case *ExprResult, *ExprExitStatus:
 	case *ExprVar:
 	case *ExprLiteral:
 	default:

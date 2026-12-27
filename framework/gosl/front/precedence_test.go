@@ -125,3 +125,41 @@ func TestNamedPredicates(t *testing.T) {
 		}
 	}
 }
+
+func TestExitClausesJSONRoundTrip(t *testing.T) {
+	const text = `/*@ exits code: \exit_status == 7;
+		behavior zero: assumes x == 0; exits \exit_status == x; */`
+	block := RawSpecBlock{Text: text, Start: specir.Position{File: "test.go", Line: 1, Column: 1}}
+	stmt := block
+	stmt.InFunction = true
+	spec, err := BuildSpecModule([]RawSpecBlock{block, stmt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.FuncContracts) != 1 || len(spec.StatementContracts) != 1 {
+		t.Fatalf("unexpected contracts: %+v", spec)
+	}
+	p := spec.FuncContracts[0].Exits[0]
+	if text[p.StartPos.Offset:p.EndPos.Offset] != `exits code: \exit_status == 7;` {
+		t.Fatalf("wrong clause positions: %+v", p)
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded specir.SpecModule
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	f, s := decoded.FuncContracts[0], decoded.StatementContracts[0]
+	for _, clauses := range [][]specir.NamedPredicate{f.Exits, s.Exits} {
+		if len(clauses) != 1 || clauses[0].Label != "code" || specir.Format(clauses[0].Expr) != `(\exit_status == 7)` {
+			t.Fatalf("lost exits clause: %s", raw)
+		}
+	}
+	for _, clauses := range [][]specir.NamedPredicate{f.Behaviors[0].Exits, s.Behaviors[0].Exits} {
+		if len(clauses) != 1 || specir.Format(clauses[0].Expr) != `(\exit_status == x)` {
+			t.Fatalf("lost behavior exits: %s", raw)
+		}
+	}
+}

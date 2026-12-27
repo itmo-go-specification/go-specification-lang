@@ -44,6 +44,7 @@ type Behavior struct {
 	Assumes  []NamedPredicate `json:"assumes,omitempty"`
 	Requires []NamedPredicate `json:"requires,omitempty"`
 	Ensures  []NamedPredicate `json:"ensures,omitempty"`
+	Exits    []NamedPredicate `json:"exits,omitempty"`
 	Assigns  LocationSet      `json:"assigns"`
 }
 
@@ -79,6 +80,7 @@ type FuncContract struct {
 
 	Requires        []NamedPredicate
 	Ensures         []NamedPredicate
+	Exits           []NamedPredicate
 	Behaviors       []Behavior
 	BehaviorClauses []BehaviorClause
 
@@ -90,6 +92,7 @@ type FuncContract struct {
 type StatementClauses struct {
 	Requires    []NamedPredicate `json:"requires,omitempty"`
 	Ensures     []NamedPredicate `json:"ensures,omitempty"`
+	Exits       []NamedPredicate `json:"exits,omitempty"`
 	Breaks      []NamedPredicate `json:"breaks,omitempty"`
 	Continues   []NamedPredicate `json:"continues,omitempty"`
 	Returns     []NamedPredicate `json:"returns,omitempty"`

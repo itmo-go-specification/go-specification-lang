@@ -51,6 +51,8 @@ type funcState struct {
 	scope              *scope
 	targets            []*target
 	statementContracts []statementContractState
+	exitStatus         string
+	exitChecks         []string
 	results            []*varInfo // named results, nil if unnamed
 	resultNames        []string   // result binders in the function contract
 	resTypes           []types.Type
@@ -150,7 +152,14 @@ func (t *translator) assignedObjects(body *ast.BlockStmt) map[types.Object]bool 
 // `let`, `let rec` or `with` once it knows which functions were translated.
 const kwPlaceholder = "\x00KW\x00"
 
-func (t *translator) function(f *funcDecl, diverges bool) (out string) {
+func (t *translator) exitStatus() string {
+	if t.fn.exitStatus == "" {
+		t.fn.exitStatus = t.fresh("exit_status")
+	}
+	return t.fn.exitStatus
+}
+
+func (t *translator) function(f *funcDecl) (out string) {
 	defer func() {
 		if r := recover(); r != nil {
 			u, ok := r.(unsupportedError)
@@ -262,11 +271,13 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 	}
 
 	var contract, goals []string
+	effects := t.effects[f.obj]
+	hasExits := false
 	if info := t.astData.TryGetNodeInfo(f.decl); info != nil && info.FuncContract != nil {
 		fc := info.FuncContract
 		pre := &specCtx{scope: entryScope}
 		post := &specCtx{scope: contractScope, results: fs.resultNames, resTypes: fs.resTypes, post: true}
-		addClauses := func(name, guard string, requires, ensures []specir.NamedPredicate) {
+		addClauses := func(name, guard string, requires, ensures, exits []specir.NamedPredicate) {
 			for _, r := range requires {
 				p := t.contractClause("requires", name, guard, r, pre)
 				contract = append(contract, "requires { "+p+" }")
@@ -279,8 +290,18 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 					contract = append(contract, "ensures { "+p+" }")
 				}
 			}
+			for _, e := range exits {
+				// Validate even when this function cannot exit. A process
+				// exit has no return value, including named results.
+				c := &specCtx{scope: entryScope, post: true, exitStatus: t.exitStatus()}
+				p := t.contractClause("exits", name, guard, e, c)
+				if effects.exits {
+					contract = append(contract, "raises { GoExit "+c.exitStatus+" -> "+p+" }")
+					hasExits = true
+				}
+			}
 		}
-		addClauses("", "", fc.Requires, fc.Ensures)
+		addClauses("", "", fc.Requires, fc.Ensures, fc.Exits)
 		var guards []string
 		for _, b := range fc.Behaviors {
 			// Behaviors may overlap. Resolve each guard in the entry scope,
@@ -291,7 +312,7 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			}
 			guard := strings.Join(assumptions, " /\\ ")
 			guards = append(guards, guard)
-			addClauses(b.Name, guard, b.Requires, b.Ensures)
+			addClauses(b.Name, guard, b.Requires, b.Ensures, b.Exits)
 			if b.Assigns.Specified {
 				t.warn(f.decl, "assigns in behavior %s is not translated; Why3 computes the written locations itself", b.Name)
 			}
@@ -303,7 +324,11 @@ func (t *translator) function(f *funcDecl, diverges bool) (out string) {
 			t.warn(f.decl, "assigns clauses are not translated; Why3 computes the written locations itself")
 		}
 	}
-	if diverges && world == "" {
+	if effects.exits && !hasExits {
+		// Propagate the exception without promising a particular status.
+		contract = append(contract, "raises { GoExit _ -> true }")
+	}
+	if effects.diverges && world == "" {
 		contract = append(contract, "diverges")
 	}
 

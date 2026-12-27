@@ -98,6 +98,8 @@ func formatExpr(sb *strings.Builder, e Expr) {
 		sb.WriteString(" : ")
 		formatExpr(sb, t.Else)
 		sb.WriteString(")")
+	case *ExprExitStatus:
+		sb.WriteString(`\exit_status`)
 	case *ExprResult:
 		if t.Index == 0 {
 			sb.WriteString(`\result`)

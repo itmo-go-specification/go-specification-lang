@@ -28,7 +28,11 @@ func (t *translator) withStatementContracts(stmt ast.Stmt, translate func() []st
 	}
 	fs := t.fn
 	start := len(fs.statementContracts)
-	defer func() { fs.statementContracts = fs.statementContracts[:start] }()
+	checks := len(fs.exitChecks)
+	defer func() {
+		fs.statementContracts = fs.statementContracts[:start]
+		fs.exitChecks = fs.exitChecks[:checks]
+	}()
 	entryScope := &scope{parent: fs.scope.parent, names: maps.Clone(fs.scope.names)}
 	var out []string
 	for _, contract := range info.StatementContracts {
@@ -55,6 +59,10 @@ func (t *translator) withStatementContracts(stmt ast.Stmt, translate func() []st
 			exit := &specCtx{scope: entryScope, oldLabel: label}
 			state.breaks = t.statementAssertions("breaks", clauses.Breaks, exit, state.guard)
 			state.continues = t.statementAssertions("continues", clauses.Continues, exit, state.guard)
+			if len(clauses.Exits) != 0 {
+				c := &specCtx{scope: entryScope, oldLabel: label, exitStatus: t.exitStatus()}
+				fs.exitChecks = append(fs.exitChecks, t.statementAssertions("exits", clauses.Exits, c, state.guard)...)
+			}
 			// Actual return values are only available at each return site.
 			exit.post, exit.results, exit.resTypes = true, fs.resultNames, fs.resTypes
 			for _, p := range clauses.Returns {

@@ -94,6 +94,7 @@ type translator struct {
 	diags      []Diagnostic
 	exceptions []string
 	goals      []string
+	effects    map[*types.Func]funcEffects
 	funcNames  map[*types.Func]string
 	globalUsed map[string]bool
 
@@ -300,11 +301,11 @@ func (t *translator) module() string {
 
 	roots := t.protocolEntries(funcs)
 	groups := t.callGroups(roots)
-	diverging := t.divergingFuncs(roots, groups)
+	t.computeEffects(groups)
 
 	var bodies []string
 	for _, g := range groups {
-		bodies = append(bodies, t.funcGroup(g, diverging))
+		bodies = append(bodies, t.funcGroup(g))
 	}
 
 	if t.opts.Entry == "" {
@@ -432,42 +433,47 @@ func (t *translator) callGroups(funcs []*funcDecl) [][]*funcDecl {
 	return groups
 }
 
-// divergingFuncs computes the functions that need a `diverges` clause: they
-// contain a `for` loop without `loop variant`, are recursive (GOSL has no
-// `decreases` clause yet), or call such a function.
-func (t *translator) divergingFuncs(funcs []*funcDecl, groups [][]*funcDecl) map[*types.Func]bool {
-	div := map[*types.Func]bool{}
-	for _, g := range groups {
-		recursive := len(g) > 1
-		for _, f := range g {
+type funcEffects struct {
+	diverges bool
+	exits    bool
+}
+
+// Groups are ordered callees first. All members of a recursive group share
+// its effects. Why3 requires exactly the exceptions that the body can raise.
+func (t *translator) computeEffects(groups [][]*funcDecl) {
+	t.effects = make(map[*types.Func]funcEffects)
+	usesExit := false
+	for _, group := range groups {
+		effects := funcEffects{diverges: len(group) > 1}
+		for _, f := range group {
 			ast.Inspect(f.decl.Body, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.ForStmt:
 					if info := t.astData.TryGetNodeInfo(n); info == nil || info.LoopSpec == nil || info.LoopSpec.Variant == nil {
-						div[f.obj] = true
+						effects.diverges = true
 					}
 				case *ast.CallExpr:
-					if callee := t.calledFunc(n); callee != nil {
-						if callee == f.obj {
-							recursive = true
-						}
-						if div[callee] {
-							div[f.obj] = true
-						}
-					}
+					callee := t.calledFunc(n)
+					effects.diverges = effects.diverges || callee == f.obj || t.effects[callee].diverges
+					effects.exits = effects.exits || t.isOSExit(callee) || t.effects[callee].exits
 				}
 				return true
 			})
 		}
-		for _, f := range g {
-			if recursive || div[f.obj] {
-				for _, h := range g {
-					div[h.obj] = true
-				}
-			}
+		for _, f := range group {
+			t.effects[f.obj] = effects
 		}
+		usesExit = usesExit || effects.exits
 	}
-	return div
+	if usesExit {
+		t.exceptions = append(t.exceptions, "GoExit int")
+	}
+}
+
+// Resolve aliases and dot imports without treating a local Exit as os.Exit.
+func (t *translator) isOSExit(f *types.Func) bool {
+	return f != nil && f.Name() == "Exit" && f.Pkg() != nil && f.Pkg().Path() == "os" &&
+		f.Parent() == f.Pkg().Scope() && t.funcNames[f] == ""
 }
 
 func (t *translator) calledFunc(call *ast.CallExpr) *types.Func {
@@ -475,6 +481,11 @@ func (t *translator) calledFunc(call *ast.CallExpr) *types.Func {
 	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		id = fun
+	case *ast.SelectorExpr:
+		if t.info.Selections[fun] != nil {
+			return nil // method
+		}
+		id = fun.Sel
 	default:
 		return nil
 	}
@@ -482,7 +493,7 @@ func (t *translator) calledFunc(call *ast.CallExpr) *types.Func {
 	return f
 }
 
-func (t *translator) funcGroup(group []*funcDecl, diverging map[*types.Func]bool) string {
+func (t *translator) funcGroup(group []*funcDecl) string {
 	rec := len(group) > 1
 	for _, f := range group {
 		if t.callsItself(f) {
@@ -492,7 +503,7 @@ func (t *translator) funcGroup(group []*funcDecl, diverging map[*types.Func]bool
 	var sb strings.Builder
 	first := true
 	for _, f := range group {
-		text := t.function(f, diverging[f.obj])
+		text := t.function(f)
 		if strings.Contains(text, kwPlaceholder) {
 			kw := "let"
 			if rec {

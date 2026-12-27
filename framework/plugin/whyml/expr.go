@@ -294,13 +294,21 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 		t.unsupported(e, "ordinary calls to concurrent entries or workers are unsupported")
 	}
 	name, ok := t.funcNames[callee]
-	if !ok {
+	directExit := t.isOSExit(callee)
+	if !ok && !directExit {
 		t.unsupported(e, "call of %s is not supported", types.ExprString(e.Fun))
 	}
 	if len(e.Args) == 1 {
 		if tup, ok := t.typeOf(e.Args[0]).(*types.Tuple); ok && tup.Len() > 1 {
 			t.unsupported(e, "passing multiple results as arguments is not supported")
 		}
+	}
+	// Catch at the call site so an annotated declaration keeps its bindings.
+	// The same handler covers exits during argument evaluation.
+	var checks []string
+	if len(t.fn.exitChecks) != 0 && (directExit || t.effects[callee].exits) {
+		checks, t.fn.exitChecks = t.fn.exitChecks, nil
+		defer func() { t.fn.exitChecks = checks }()
 	}
 	var args []pexpr
 	for _, a := range e.Args {
@@ -309,7 +317,17 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 	if len(args) == 0 {
 		args = []pexpr{{s: "()"}}
 	}
-	res := t.apply(name, t.loc(e), args...)
+	var res pexpr
+	if directExit {
+		res.s = "(" + withLoc(t.loc(e), "raise (GoExit "+args[0].s+")") + ")"
+	} else {
+		res = t.apply(name, t.loc(e), args...)
+	}
+	if len(checks) != 0 {
+		status := t.fn.exitStatus
+		res.s = "(try " + res.s + " with GoExit " + status + " -> " +
+			strings.Join(checks, " ") + " raise (GoExit " + status + ") end)"
+	}
 	res.call = true
 	return res
 }

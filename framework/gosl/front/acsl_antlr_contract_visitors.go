@@ -39,6 +39,10 @@ func (b *ACSLBuilder) VisitSimple_clause(ctx *acsl.Simple_clauseContext) interfa
 	if b.currFunc == nil || ctx == nil {
 		return nil
 	}
+	if abrupt := ctx.Abrupt_clause(); abrupt != nil {
+		b.currFunc.Exits = append(b.currFunc.Exits, b.exitClause(abrupt.Exits_clause()))
+		return nil
+	}
 	if ec := ctx.Ensures_clause(); ec != nil {
 		np, ok := b.Visit(ec).(specir.NamedPredicate)
 		if ok {
@@ -54,6 +58,12 @@ func (b *ACSLBuilder) VisitSimple_clause(ctx *acsl.Simple_clauseContext) interfa
 		return nil
 	}
 	return nil
+}
+
+func (b *ACSLBuilder) exitClause(ctx acsl.IExits_clauseContext) specir.NamedPredicate {
+	np := b.parseNamedPred(ctx.Pred())
+	np.StartPos, np.EndPos = b.blockPositions(ctx)
+	return np
 }
 
 // requires_clause / ensures_clause -> NamedPredicate
@@ -119,6 +129,9 @@ func (b *ACSLBuilder) VisitNamed_behavior(ctx *acsl.Named_behaviorContext) inter
 		}
 	}
 	for _, clause := range body.AllSimple_clause() {
+		if abrupt := clause.Abrupt_clause(); abrupt != nil {
+			behavior.Exits = append(behavior.Exits, b.exitClause(abrupt.Exits_clause()))
+		}
 		if ensures := clause.Ensures_clause(); ensures != nil {
 			np, ok := b.Visit(ensures).(specir.NamedPredicate)
 			if ok {

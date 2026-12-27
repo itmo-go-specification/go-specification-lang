@@ -15,14 +15,15 @@ import (
 // ACSL. Go integer values are translated to int as well.
 
 type specCtx struct {
-	scope    *scope
-	bound    *boundScope
-	results  []string     // names of \result, \result_1, ...
-	resTypes []types.Type // their Go types
-	post     bool         // \result and \old are allowed
-	loop     bool         // \old (function entry) is allowed
-	inOld    bool         // inside \old(...)
-	oldLabel string       // entry of an annotated statement
+	scope      *scope
+	bound      *boundScope
+	results    []string     // names of \result, \result_1, ...
+	resTypes   []types.Type // their Go types
+	post       bool         // function postcondition or statement returns
+	exitStatus string       // bound only in exits
+	loop       bool         // \old (function entry) is allowed
+	inOld      bool         // inside \old(...)
+	oldLabel   string       // entry of an annotated statement
 }
 
 type boundScope struct {
@@ -162,8 +163,16 @@ func (t *translator) term(e specir.Expr, c *specCtx) sval {
 		}
 	case *specir.ExprVar:
 		return t.specVar(e, c)
+	case *specir.ExprExitStatus:
+		if c.exitStatus == "" {
+			t.specErr(e, `\exit_status is only allowed in exits clauses`)
+		}
+		if c.inOld {
+			t.specErr(e, `\exit_status has no value at entry`)
+		}
+		return sval{s: c.exitStatus, kind: sInt}
 	case *specir.ExprResult:
-		if !c.post {
+		if !c.post || c.exitStatus != "" {
 			t.specErr(e, `\result is only allowed in function ensures and statement returns clauses`)
 		}
 		if c.inOld && c.oldLabel != "" {

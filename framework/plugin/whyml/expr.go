@@ -114,6 +114,8 @@ func (t *translator) expr(e ast.Expr) pexpr {
 		return t.slice(e)
 	case *ast.CallExpr:
 		return t.callExpr(e)
+	case *ast.TypeAssertExpr:
+		return t.assertion(e)
 	case *ast.CompositeLit:
 		return t.compositeLit(e)
 	default:
@@ -189,6 +191,17 @@ func (t *translator) arithOp(op token.Token, x, y pexpr, at ast.Node) pexpr {
 
 func (t *translator) comparison(op token.Token, x, y ast.Expr, at ast.Node) pexpr {
 	xt := t.typeOf(x)
+	if isInterface(xt) || isInterface(t.typeOf(y)) {
+		if xt == types.Typ[types.UntypedNil] {
+			x, y = y, x
+		}
+		if t.typeOf(y) != types.Typ[types.UntypedNil] {
+			t.unsupported(at, "interface equality is unsupported")
+		}
+		v := t.expr(x)
+		v.s = fmt.Sprintf("(match %s with | BoxNil -> %t | _ -> %t end)", v.s, op == token.EQL, op != token.EQL)
+		return v
+	}
 	l, r := t.expr(x), t.expr(y)
 	if isBool(xt) {
 		var s string
@@ -289,6 +302,9 @@ func (t *translator) callExpr(e *ast.CallExpr) pexpr {
 			return t.builtin(b.Name(), e)
 		}
 	}
+	if targets := t.methodTargets(e); targets != nil {
+		return t.methodCall(e, targets)
+	}
 	callee := t.calledFunc(e)
 	if t.concurrent[callee] || t.workers[callee] != nil {
 		t.unsupported(e, "ordinary calls to concurrent entries or workers are unsupported")
@@ -321,6 +337,9 @@ func (t *translator) conversion(e *ast.CallExpr) pexpr {
 		t.unsupported(e, "malformed conversion")
 	}
 	to, from := t.typeOf(e), t.typeOf(e.Args[0])
+	if isInterface(to) {
+		return t.box(to, e.Args[0])
+	}
 	if isBool(to) && isBool(from) ||
 		isInteger(to) && isInteger(from) ||
 		isString(to) && isString(from) {

@@ -7,6 +7,19 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+func isInterfaceContract(c acsl.IFunction_contractContext) bool {
+	if c.Terminates_clause() != nil || c.Decreases_clause() != nil ||
+		len(c.AllNamed_behavior()) != 0 || len(c.AllCompleteness_clause()) != 0 {
+		return false
+	}
+	for _, clause := range c.AllSimple_clause() {
+		if clause.Ensures_clause() == nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *ACSLBuilder) VisitAcsl_comment_contract(ctx *acsl.Acsl_comment_contractContext) interface{} {
 	fc := &specir.FuncContract{
 		FuncName:     "",

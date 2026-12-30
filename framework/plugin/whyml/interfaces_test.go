@@ -66,7 +66,7 @@ func TestInterfaceCounterexamples(t *testing.T) {
 				t.Errorf("unexpected panic: %v", p)
 			}
 		}()
-		negative.WrongType()
+		_ = negative.WrongType()
 	})
 }
 
